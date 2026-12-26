@@ -346,7 +346,9 @@ struct HighlightResize {
       link.preferredFramesPerSecond = 30
       link.add(to: .main, forMode: .common)
       displayLink = link
-    case .changed: setNeedsLayout()
+    case .changed:
+      updatePreview()
+      setNeedsLayout()
     case .ended:
       guard moving === knob else { return }
       let result = selection(at: finger, snap: true)

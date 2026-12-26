@@ -238,30 +238,12 @@ public enum PDFHighlightResolver {
 
     public static func clampToLine(on page: PDFPage, point: CGPoint) -> CGPoint {
         guard let full = page.selection(for: page.bounds(for: .cropBox)) else { return point }
-        let lines = full.selectionsByLine()
-        guard !lines.isEmpty else { return point }
-
-        var bestLine: PDFSelection?
-        var minDy = CGFloat.infinity
-        for line in lines {
+        let lines = full.selectionsByLine().compactMap { line -> CGRect? in
             let b = line.bounds(for: page)
-            if point.y >= b.minY - 4 && point.y <= b.maxY + 4 {
-                bestLine = line
-                break
-            }
-            let dy = abs(b.midY - point.y)
-            if dy < minDy {
-                minDy = dy
-                bestLine = line
-            }
+            return (!b.isNull && !b.isEmpty && b.width > 0 && b.height > 0) ? b : nil
         }
-        if let bestLine {
-            let b = bestLine.bounds(for: page)
-            let inset = min(0.5, b.width * 0.25)
-            let clampedX = min(max(point.x, b.minX + inset), b.maxX - inset)
-            return CGPoint(x: clampedX, y: b.midY)
-        }
-        return point
+        guard !lines.isEmpty else { return point }
+        return clampPoint(point, toLineBounds: lines, bottomMarginSnapToEnd: true)
     }
 
     /// Clamps `point` (in PDF page coordinates) onto the nearest readable line rect
@@ -306,21 +288,40 @@ public enum PDFHighlightResolver {
             return CGPoint(x: clampedX, y: topLine.midY)
         }
 
-        // Prefer lines whose vertical band contains `point.y` (choosing closest horizontally
-        // in multi-column layouts). Otherwise pick the vertically nearest line.
-        let bandCandidates = lines.filter { point.y >= $0.minY - 4.0 && point.y <= $0.maxY + 4.0 }
+        // Step 1: Match the exact vertical band `[minY, maxY]` with NO inflation so a
+        // wide full line above never steals points inside a short line below (such as a
+        // short final line `"studies."` with tight leading). When two matched lines are
+        // side-by-side columns (non-overlapping X and similar midY), pick the closer
+        // column horizontally. When they are stacked lines with slightly overlapping
+        // font bounding boxes, pick the one closest vertically (`midY`).
+        let exactBand = lines.filter { point.y >= $0.minY && point.y <= $0.maxY }
         let target: CGRect
-        if !bandCandidates.isEmpty {
-            target = bandCandidates.min(by: { a, b in
+        if !exactBand.isEmpty {
+            target = exactBand.min(by: { a, b in
+                let horizontallyDisjoint = a.maxX <= b.minX || b.maxX <= a.minX
+                let sameRow = abs(a.midY - b.midY) <= min(a.height, b.height) * 0.5
+                if horizontallyDisjoint && sameRow {
+                    let dxA = point.x < a.minX ? a.minX - point.x : (point.x > a.maxX ? point.x - a.maxX : 0)
+                    let dxB = point.x < b.minX ? b.minX - point.x : (point.x > b.maxX ? point.x - b.maxX : 0)
+                    return dxA == dxB ? abs(a.midY - point.y) < abs(b.midY - point.y) : dxA < dxB
+                }
+                let dyA = abs(a.midY - point.y)
+                let dyB = abs(b.midY - point.y)
+                if abs(dyA - dyB) > 0.5 { return dyA < dyB }
                 let dxA = point.x < a.minX ? a.minX - point.x : (point.x > a.maxX ? point.x - a.maxX : 0)
                 let dxB = point.x < b.minX ? b.minX - point.x : (point.x > b.maxX ? point.x - b.maxX : 0)
-                return dxA == dxB ? abs(a.midY - point.y) < abs(b.midY - point.y) : dxA < dxB
+                return dxA < dxB
             })!
         } else {
+            // Step 2: Inter-line gap — pick the vertically nearest line first so a wide
+            // line above does not win purely because its horizontal span covers `point.x`.
             target = lines.min(by: { a, b in
                 let dyA = abs(a.midY - point.y)
                 let dyB = abs(b.midY - point.y)
-                return dyA == dyB ? abs(a.midX - point.x) < abs(b.midX - point.x) : dyA < dyB
+                if abs(dyA - dyB) > 0.5 { return dyA < dyB }
+                let dxA = point.x < a.minX ? a.minX - point.x : (point.x > a.maxX ? point.x - a.maxX : 0)
+                let dxB = point.x < b.minX ? b.minX - point.x : (point.x > b.maxX ? point.x - b.maxX : 0)
+                return dxA < dxB
             })!
         }
 

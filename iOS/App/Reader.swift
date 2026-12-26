@@ -370,7 +370,7 @@ private struct ReaderPDFPaperSurface: UIViewRepresentable {
     uiView.captureOverlay.isLasso = isLasso
     context.coordinator.tap.isEnabled = !isLasso
     context.coordinator.zoom.isEnabled = !isLasso && selectionAction != nil
-    context.coordinator.lookupLongPress.isEnabled = !isLasso && longPressLookup != nil
+    context.coordinator.lookupLongPress.isEnabled = !isLasso && textTool == nil && longPressLookup != nil
     context.coordinator.action = tapped
     context.coordinator.hasNoteAt = hasNoteAt
     context.coordinator.anticipate = anticipate
@@ -464,6 +464,13 @@ private struct ReaderPDFPaperSurface: UIViewRepresentable {
       guard sender.state == .began,
             let pdf = sender.view as? NotebookPDFView,
             let document = pdf.document else { return }
+      // Never abort an active multi-word/paragraph selection to open single-word lookup.
+      if let active = pdf.readableSelection(pdf.currentSelection),
+         let activeText = active.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+         activeText.contains(where: { $0.isWhitespace }) {
+        return
+      }
+      if !pdf.draggedLines.isEmpty { return }
       let point = sender.location(in: pdf)
       guard let page = pdf.page(for: point, nearest: false) else { return }
       let pagePoint = pdf.convert(point, to: page)

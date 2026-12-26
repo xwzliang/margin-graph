@@ -3107,5 +3107,62 @@ final class PDFTests: XCTestCase {
         let sel = try XCTUnwrap(doc.selection(from: page, at: CGPoint(x: last.minX + 2, y: last.midY), to: page, at: clampedEnd))
         XCTAssertEqual(sel.string?.trimmingCharacters(in: .whitespacesAndNewlines), "Ending with punctuation.")
     }
+
+    func testShortLastLineWithTightLeadingSelectedWhenDraggingDownOnRightSide() throws {
+        var box = CGRect(x: 0, y: 0, width: 420, height: 240)
+        let data = NSMutableData()
+        let consumer = try XCTUnwrap(CGDataConsumer(data: data as CFMutableData))
+        let ctx = try XCTUnwrap(CGContext(consumer: consumer, mediaBox: &box, nil))
+        ctx.beginPDFPage(nil)
+        let font = CTFontCreateWithName("Times-Roman" as CFString, 12, nil)
+        let fullLine = CTLineCreateWithAttributedString(NSAttributedString(
+            string: "and replaced theoretical arguments with illustrative examples and case",
+            attributes: [.font: font]
+        ))
+        let shortLast = CTLineCreateWithAttributedString(NSAttributedString(
+            string: "studies.",
+            attributes: [.font: font]
+        ))
+        // Tight line spacing similar to textbook serif typesetting.
+        ctx.textPosition = CGPoint(x: 40, y: 100)
+        CTLineDraw(fullLine, ctx)
+        ctx.textPosition = CGPoint(x: 40, y: 86)
+        CTLineDraw(shortLast, ctx)
+        ctx.endPDFPage()
+        ctx.closePDF()
+
+        let doc = try XCTUnwrap(PDFDocument(data: data as Data))
+        let page = try XCTUnwrap(doc.page(at: 0))
+        let lines = try XCTUnwrap(page.selection(for: page.bounds(for: .cropBox))).selectionsByLine().map { $0.bounds(for: page) }
+        XCTAssertEqual(lines.count, 2)
+        let first = lines[0]
+        let last = lines[1]
+
+        // Dragging straight down from the right edge of the full line into the blank space
+        // right of "studies." (and below "studies.") must always include "studies.".
+        for target in [
+            CGPoint(x: first.maxX - 4, y: last.maxY - 1),
+            CGPoint(x: first.maxX - 4, y: last.midY),
+            CGPoint(x: first.maxX - 4, y: last.minY - 8),
+            CGPoint(x: first.midX, y: 20)
+        ] {
+            let sel = try XCTUnwrap(PDFHighlightResolver.selection(
+                in: doc,
+                startPage: 0,
+                startPoint: CGPoint(x: first.minX + 2, y: first.midY),
+                endPage: 0,
+                endPoint: target
+            ))
+            let text = sel.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            XCTAssertTrue(text.hasSuffix("studies."), "target \(target) got '\(text)'")
+        }
+
+        // Overlapping font bounding boxes between stacked lines pick the vertically closer line.
+        let stackedFull = CGRect(x: 40, y: 100, width: 340, height: 18)
+        let stackedShort = CGRect(x: 40, y: 86, width: 50, height: 16) // overlaps stackedFull by 2pt (100...102)
+        let picked = PDFHighlightResolver.clampPoint(CGPoint(x: 350, y: 99), toLineBounds: [stackedFull, stackedShort])
+        XCTAssertEqual(picked.x, stackedShort.maxX + 1.0, accuracy: 0.01)
+        XCTAssertEqual(picked.y, stackedShort.midY, accuracy: 0.01)
+    }
 }
 
