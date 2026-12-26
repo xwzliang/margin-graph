@@ -2,6 +2,20 @@ import PDFKit
 import SwiftUI
 import UIKit
 
+/// Tracks the actual initial touch point before UIPanGestureRecognizer consumes
+/// its ~10pt movement hysteresis, so short vertical handle drags (e.g. pulling
+/// the end knob down one line onto a short final line) are never lost.
+private final class KnobPanGestureRecognizer: UIPanGestureRecognizer {
+  var initialLocation = CGPoint.zero
+
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    if let touch = touches.first, let view {
+      initialLocation = touch.location(in: view.superview ?? view)
+    }
+    super.touchesBegan(touches, with: event)
+  }
+}
+
 /// One independently editable PDF passage. Imported endpoint-only cards
 /// acquire rectangles in memory when opened and persisted geometry on edit.
 struct HighlightPassage: Identifiable, Equatable {
@@ -178,6 +192,10 @@ struct HighlightResize {
   private var observations: [NSKeyValueObservation] = []
   private var moving: UIView?
   private var offset = CGPoint.zero
+  private var verticalDotGrabOffset: CGFloat = 0
+  private var startFinger = CGPoint.zero
+  private var startBase = CGPoint.zero
+  private var engagedVertical = false
   private var finger = CGPoint.zero
   private var displayLink: CADisplayLink?
   private var lastPoint: CGPoint?
@@ -203,7 +221,7 @@ struct HighlightResize {
       knob.accessibilityHint = "Drag to change the passage."
       knob.isHidden = true
       addSubview(knob)
-      knob.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(pan(_:))))
+      knob.addGestureRecognizer(KnobPanGestureRecognizer(target: self, action: #selector(pan(_:))))
     }
   }
 
@@ -261,7 +279,12 @@ struct HighlightResize {
   func knobGeometry(first: Bool) -> (center: CGPoint, height: CGFloat, width: CGFloat, radius: CGFloat)? {
     guard document === pdf.document, let line = first ? target?.lines.first : target?.lines.last,
           var point = anchor(line, first: first) else { return nil }
-    if moving === (first ? start : end) { point = CGPoint(x: finger.x-offset.x, y: finger.y-offset.y) }
+    if moving === (first ? start : end) {
+      let y = (engagedVertical || abs(finger.y - startFinger.y) >= 4.0)
+        ? finger.y - verticalDotGrabOffset
+        : startBase.y
+      point = CGPoint(x: finger.x - offset.x, y: y)
+    }
     let dimensions = PDFHighlightResolver.handleDimensions(for: line.height)
     let height = dimensions.stemHeight * pdf.scaleFactor
     point.y += (first ? -1 : 1) * height / 2
@@ -337,9 +360,17 @@ struct HighlightResize {
     switch recognizer.state {
     case .began:
       let first = knob === start
-      guard let line = first ? target.lines.first : target.lines.last, let base = anchor(line, first: first) else { return }
-      let travel = recognizer.translation(in: self)
-      offset = CGPoint(x: finger.x - travel.x - base.x, y: finger.y - travel.y - base.y)
+      guard let line = first ? target.lines.first : target.lines.last,
+            let base = anchor(line, first: first),
+            let dotCenter = knobGeometry(first: first)?.center else { return }
+      // Use the true touch-down location captured before UIPanGestureRecognizer's
+      // hysteresis threshold rather than `translation(in:)` (which is ~0 at `.began`).
+      let initialFinger = (recognizer as? KnobPanGestureRecognizer)?.initialLocation ?? finger
+      startFinger = initialFinger
+      startBase = base
+      engagedVertical = abs(finger.y - initialFinger.y) >= 4.0
+      offset = CGPoint(x: initialFinger.x - base.x, y: initialFinger.y - base.y)
+      verticalDotGrabOffset = initialFinger.y - dotCenter.y
       moving = knob
       selectionBar?.setAdjustingSelection(true)
       let link = CADisplayLink(target: self, selector: #selector(tick))
@@ -400,10 +431,18 @@ struct HighlightResize {
     setNeedsLayout()
   }
 
+  private func dragTargetPoint(for touch: CGPoint) -> CGPoint {
+    if engagedVertical || abs(touch.y - startFinger.y) >= 4.0 {
+      engagedVertical = true
+      return CGPoint(x: touch.x - offset.x, y: touch.y - verticalDotGrabOffset)
+    }
+    return CGPoint(x: touch.x - offset.x, y: startBase.y)
+  }
+
   private func selection(at touch: CGPoint, snap: Bool) -> PDFSelection? {
     guard let doc = document, pdf.document === doc, let moving, let target else { return nil }
     let first = moving === start
-    let point = pdf.convert(CGPoint(x: touch.x - offset.x, y: touch.y - offset.y), from: self)
+    let point = pdf.convert(dragTargetPoint(for: touch), from: self)
     guard let fixed = first ? target.lines.last : target.lines.first,
           let fixedPage = doc.page(at: fixed.page) else { return nil }
     let reader = pdf as? NotebookPDFView
@@ -436,6 +475,10 @@ struct HighlightResize {
     displayLink = nil
     if moving != nil { selectionBar?.setAdjustingSelection(false) }
     moving = nil
+    engagedVertical = false
+    verticalDotGrabOffset = 0
+    startFinger = .zero
+    startBase = .zero
     lastPoint = nil
     lastDragSelection = nil
     preview.path = nil

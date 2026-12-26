@@ -4986,6 +4986,167 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testSelectShortLastLineAndBlankBottomMargin() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleTextbookBottomLine"]
+    app.launch()
+    let book = app.buttons["book-Game theory"].firstMatch
+    XCTAssertTrue(book.waitForExistence(timeout: 8), app.debugDescription)
+    book.tap()
+    revealDocumentControlsIfNeeded(app)
+
+    // Activate Text Excerpt tool
+    let tool = app.buttons["Text Excerpt"].firstMatch
+    if !tool.exists { notebookDocumentAction("Text Excerpt", in: app) } else { tool.tap() }
+
+    // Find the whole paragraph accessibility element and compute exact per-line Y centers (11 lines).
+    let para = app.otherElements.matching(NSPredicate(format: "label CONTAINS 'While game theory'")).firstMatch
+    XCTAssertTrue(para.waitForExistence(timeout: 8), app.debugDescription)
+    let f = para.frame
+    let lineH = f.height / 11.0
+    func lineCenterY(_ idx: Int) -> CGFloat { f.minY + (CGFloat(idx) + 0.5) * lineH }
+    func pt(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+      app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y))
+    }
+    print("GEOM para=\(f) lineH=\(lineH) y0=\(lineCenterY(0)) y9=\(lineCenterY(9)) y10=\(lineCenterY(10))")
+
+    func readExcerpt() -> String {
+      tapSelectionAction("Excerpt", in: app)
+      let cancel = app.buttons["Cancel"].firstMatch
+      guard cancel.waitForExistence(timeout: 3) else { return "<no sheet>" }
+      let texts = app.textViews.allElementsBoundByIndex
+        .compactMap { $0.value as? String }
+        .filter { !$0.contains("Next page starts here") }
+      let fields = app.textFields.allElementsBoundByIndex
+        .compactMap { $0.value as? String }
+        .filter { !$0.contains("Next page starts here") }
+      let val = (texts + fields).max(by: { $0.count < $1.count }) ?? ""
+      cancel.tap()
+      _ = cancel.waitForNonExistence(timeout: 5)
+      RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+      return val.replacingOccurrences(of: "\n", with: "\\n")
+    }
+
+    func snap(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+
+    // 1. Drag from start of line 0 ("While") to right edge of line 9 ("...case")
+    pt(f.minX + 8, lineCenterY(0)).press(
+      forDuration: 0.08, thenDragTo: pt(f.maxX - 4, lineCenterY(9)),
+      withVelocity: .slow, thenHoldForDuration: 0.05
+    )
+    let endKnob = app.descendants(matching: .any)["End of selection"].firstMatch
+    XCTAssertTrue(endKnob.waitForExistence(timeout: 5), "Selection missing after drag to case")
+    let yAfterCase = endKnob.frame.midY
+    print("STEP1 afterCaseDrag endKnob=\(endKnob.frame) expectedLine9Y=\(lineCenterY(9))")
+    snap("1-after-case-drag")
+
+    // 2. Drag End knob straight DOWN on the RIGHT side to line 10's vertical center (far right of "studies.")
+    let k1 = endKnob.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    k1.press(forDuration: 0.1, thenDragTo: pt(f.maxX - 8, lineCenterY(10)), withVelocity: .slow, thenHoldForDuration: 0.1)
+    XCTAssertTrue(endKnob.waitForExistence(timeout: 3), "STEP2 disappeared after dragging right of studies.")
+    let yAfterStudiesRight = endKnob.frame.midY
+    let ex2 = readExcerpt()
+    print("STEP2 afterDragRightOfStudies endKnob=\(endKnob.frame) yDelta=\(yAfterStudiesRight - yAfterCase) excerpt='\(ex2.suffix(40))'")
+    snap("2-after-drag-right-of-studies")
+    XCTAssertGreaterThan(yAfterStudiesRight, yAfterCase + lineH * 0.5, "STEP2 endKnob did not move to studies. line! knob=\(endKnob.frame) prevY=\(yAfterCase)")
+    XCTAssertTrue(ex2.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("studies."), "STEP2 excerpt did not end with studies.: '\(ex2.suffix(60))'")
+
+    // 3. Verify dragging End knob straight down 10pt below studies. (small bottom margin) keeps selection & ends with studies.
+    XCTAssertTrue(endKnob.waitForExistence(timeout: 5))
+    let k2 = endKnob.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    k2.press(forDuration: 0.1, thenDragTo: pt(f.midX, f.maxY + 10), withVelocity: .slow, thenHoldForDuration: 0.1)
+    XCTAssertTrue(endKnob.waitForExistence(timeout: 3), "STEP3 disappeared 10pt below studies.")
+    let ex3 = readExcerpt()
+    print("STEP3 after10ptBelow endKnob=\(endKnob.frame) excerpt=\(ex3.suffix(40))")
+    snap("3-after-10pt-below")
+
+    // 4. Verify dragging End knob 55pt below studies. (deep bottom blank margin) keeps selection on studies.
+    let k3 = endKnob.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    k3.press(forDuration: 0.1, thenDragTo: pt(f.midX, f.maxY + 55), withVelocity: .slow, thenHoldForDuration: 0.1)
+    XCTAssertTrue(endKnob.waitForExistence(timeout: 3), "STEP4 disappeared deep in bottom blank margin")
+    let ex4 = readExcerpt()
+    print("STEP4 after55ptBelow endKnob=\(endKnob.frame) excerpt='\(ex4.suffix(40))'")
+    snap("4-after-55pt-below")
+    XCTAssertTrue(ex4.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("studies."), "STEP4 excerpt did not end with studies.: '\(ex4.suffix(60))'")
+
+    // 5. Clear selection, then verify fresh Text Excerpt drag from line 0 down to right of line 10 ("studies."), holding 1.2s at end
+    pt(f.minX + 20, f.maxY + 60).tap()
+    XCTAssertTrue(endKnob.waitForNonExistence(timeout: 3), "STEP5 blank tap did not clear selection")
+    pt(f.minX + 8, lineCenterY(0)).press(
+      forDuration: 0.08, thenDragTo: pt(f.maxX - 8, lineCenterY(10)),
+      withVelocity: .slow, thenHoldForDuration: 1.2
+    )
+    XCTAssertTrue(endKnob.waitForExistence(timeout: 5), "STEP5 disappeared on fresh drag with 1.2s hold")
+    let ex5 = readExcerpt()
+    print("STEP5 freshDragRightOfStudies1200ms endKnob=\(endKnob.frame) excerpt='\(ex5.suffix(40))'")
+    snap("5-fresh-drag-right-1200ms")
+    XCTAssertTrue(ex5.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("studies."), "STEP5 excerpt did not end with studies.: '\(ex5.suffix(60))'")
+    XCTAssertTrue(ex5.contains("game theory"), "STEP5 lost start of paragraph! Got '\(ex5.prefix(40))'")
+
+    // 6. Clear selection, then verify fresh Text Excerpt drag starting on line 9 ("and replaced...case") down to blank bottom margin (f.maxY + 45)
+    pt(f.minX + 20, f.maxY + 60).tap()
+    XCTAssertTrue(endKnob.waitForNonExistence(timeout: 3), "STEP6 blank tap did not clear selection")
+    pt(f.minX + 8, lineCenterY(9)).press(
+      forDuration: 0.08, thenDragTo: pt(f.midX, f.maxY + 45),
+      withVelocity: .slow, thenHoldForDuration: 0.1
+    )
+    XCTAssertTrue(endKnob.waitForExistence(timeout: 5), "STEP6 disappeared dragging from line 9 to bottom blank")
+    let ex6 = readExcerpt()
+    print("STEP6 line9ToBottomBlank endKnob=\(endKnob.frame) excerpt='\(ex6.suffix(40))'")
+    snap("6-line9-to-bottom-blank")
+    XCTAssertTrue(ex6.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("studies."), "STEP6 excerpt did not end with studies.: '\(ex6.suffix(60))'")
+
+    // 7. Also test Hand / Drag mode: blank tap clears, then re-entering Text Excerpt selects immediately
+    app.buttons["Hand / Drag"].firstMatch.tap()
+    pt(f.minX + 20, f.maxY + 50).tap() // clear selection
+    XCTAssertTrue(endKnob.waitForNonExistence(timeout: 3), "STEP7 blank tap did not clear selection")
+    app.buttons["Text Excerpt"].firstMatch.tap()
+    pt(f.minX + 8, lineCenterY(9)).press(
+      forDuration: 0.08, thenDragTo: pt(f.maxX - 8, lineCenterY(10)),
+      withVelocity: .slow, thenHoldForDuration: 0.05
+    )
+    XCTAssertTrue(endKnob.waitForExistence(timeout: 5), "STEP7 could not re-select after blank tap!")
+    let ex7 = readExcerpt()
+    print("STEP7 reSelectOK endKnob=\(endKnob.frame) excerpt='\(ex7.suffix(40))'")
+    snap("7-reselect-ok")
+
+    // 8. Verify highlighting a passage, selecting text, tapping "As title", and tapping blank area deselects in Document Only mode.
+    app.buttons["Yellow highlight"].firstMatch.tap() // creates yellow highlight card & selects it
+    let editBtn = app.buttons["Edit Note"].firstMatch
+    XCTAssertTrue(editBtn.waitForExistence(timeout: 5), "STEP8 highlight card not selected")
+    app.buttons["Text Excerpt"].firstMatch.tap()
+    pt(f.minX + 8, lineCenterY(0)).press(
+      forDuration: 0.08, thenDragTo: pt(f.minX + 120, lineCenterY(0)),
+      withVelocity: .slow, thenHoldForDuration: 0.05
+    )
+    let asTitle = app.buttons["As title"].firstMatch
+    if !asTitle.waitForExistence(timeout: 5) {
+      let bar = app.scrollViews["PDF selection actions"].firstMatch
+      if bar.exists { bar.swipeRight() }
+    }
+    XCTAssertTrue(asTitle.waitForExistence(timeout: 5), "STEP8 As title button not shown")
+    asTitle.tap()
+    // After "As title", the saved highlight remains selected with handles visible;
+    // tapping blank area below the paragraph must deselect it cleanly.
+    let savedEnd = app.descendants(matching: .any)["End of highlight"].firstMatch
+    let hadSavedHandles = savedEnd.waitForExistence(timeout: 3)
+    pt(f.minX + 20, f.maxY + 60).tap()
+    XCTAssertTrue(savedEnd.waitForNonExistence(timeout: 3), "STEP8 blank tap did not deselect highlight after As title!")
+    print("STEP8 asTitleBlankTapOK hadSavedHandles=\(hadSavedHandles)")
+    snap("8-after-astitle-blank-tap")
+  }
+
   func testAdjustDraftPDFSelection() {
     continueAfterFailure = false
     let device = XCUIDevice.shared

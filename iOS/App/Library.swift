@@ -628,6 +628,41 @@ struct MobileApp: App {
           } else if CommandLine.arguments.contains("-sampleAnnotations") {
             load(try annotatedSample(sample, in: library.root,
               consecutive: CommandLine.arguments.contains("-consecutiveHighlights")))
+          } else if CommandLine.arguments.contains("-sampleTextbookBottomLine") {
+            let url = library.root.appending(path: "Game theory.pdf")
+            let bounds = CGRect(x: 0, y: 0, width: 612, height: 792)
+            let renderer = UIGraphicsPDFRenderer(bounds: bounds)
+            let lines = [
+              "While game theory is a relatively young science—just over seventy",
+              "years old—it has already provided many useful insights for practical",
+              "strategists. But, like all sciences, it has become shrouded in jargon and",
+              "mathematics. These are essential research tools, but they prevent all but the",
+              "specialists from understanding the basic ideas. Our main motive for writing",
+              "Thinking Strategically was the belief that game theory is too interesting and",
+              "important to leave to the academic journals. The insights prove useful in",
+              "many endeavors—business, politics, sports, and everyday social",
+              "interactions. Thus we translated the important insights back into English",
+              "and replaced theoretical arguments with illustrative examples and case",
+              "studies."
+            ]
+            let font = UIFont(name: "TimesNewRomanPSMT", size: 16) ?? .systemFont(ofSize: 16)
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineBreakMode = .byClipping
+            let attrs: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: paragraph]
+            let data = renderer.pdfData { ctx in
+              ctx.beginPage()
+              // Place the paragraph near the bottom of page 1 with a short blank margin below.
+              let startY: CGFloat = 490
+              let lineHeight: CGFloat = 19
+              for (i, text) in lines.enumerated() {
+                (text as NSString).draw(at: CGPoint(x: 56, y: startY + CGFloat(i) * lineHeight), withAttributes: attrs)
+              }
+              ctx.beginPage()
+              ("Next page starts here." as NSString).draw(at: CGPoint(x: 56, y: 72), withAttributes: attrs)
+            }
+            try data.write(to: url, options: .atomic)
+            load(url)
+            return
           } else if CommandLine.arguments.contains("-sampleMapText") {
             load(sample) { book in
               guard let topic = try fixture.allTopics().first else { return }
