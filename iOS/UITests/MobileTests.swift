@@ -15410,4 +15410,58 @@ extension MobileTests {
     dragStart.press(forDuration: 0.7, thenDragTo: dragEnd, withVelocity: .slow, thenHoldForDuration: 0.4)
     XCTAssertTrue(bar.waitForExistence(timeout: 5), app.debugDescription)
   }
+
+  func testPomodoroSettingsDefaultAndControls() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleShelfFolders", "-cloudPickerTest"]
+    app.launch()
+
+    // Wait for -sampleShelfFolders fixture copying to finish before tapping Settings.
+    let sampleBook = app.staticTexts["Field notes"].firstMatch
+    XCTAssertTrue(sampleBook.waitForExistence(timeout: 15), app.debugDescription)
+
+    let settingsButton = app.buttons["Settings"].firstMatch
+    XCTAssertTrue(settingsButton.waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertTrue(settingsButton.isEnabled && settingsButton.isHittable, app.debugDescription)
+    settingsButton.tap()
+
+    let toggle = app.switches["settings.pomodoro.enabled"].firstMatch
+    XCTAssertTrue(toggle.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertEqual(toggle.value as? String, "1", "Pomodoro should be enabled by default on iOS")
+    XCTAssertTrue(app.frame.contains(toggle.frame), "Toggle should stay inside app window")
+
+    let durationValue = app.staticTexts["settings.pomodoro.durationValue"].firstMatch
+    XCTAssertTrue(durationValue.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertEqual(durationValue.label, "25 min")
+
+    let preset15 = app.buttons["settings.pomodoro.preset.15"].firstMatch
+    XCTAssertTrue(preset15.waitForExistence(timeout: 5) && app.frame.contains(preset15.frame))
+    preset15.tap()
+    XCTAssertEqual(durationValue.label, "15 min")
+
+    let preset45 = app.buttons["settings.pomodoro.preset.45"].firstMatch
+    XCTAssertTrue(preset45.waitForExistence(timeout: 5) && app.frame.contains(preset45.frame))
+    preset45.tap()
+    XCTAssertEqual(durationValue.label, "45 min")
+
+    captureNotebookShelf("Pomodoro settings iOS")
+
+    let preset25 = app.buttons["settings.pomodoro.preset.25"].firstMatch
+    preset25.tap()
+    XCTAssertEqual(durationValue.label, "25 min")
+
+    // Verify disabling hides active status/disables presets cleanly.
+    toggle.tap()
+    XCTAssertEqual(toggle.value as? String, "0")
+    XCTAssertFalse(preset15.isEnabled)
+
+    // Restore default enabled state.
+    toggle.tap()
+    XCTAssertEqual(toggle.value as? String, "1")
+    XCTAssertTrue(preset15.isEnabled)
+
+    app.buttons["Done"].firstMatch.tap()
+  }
 }

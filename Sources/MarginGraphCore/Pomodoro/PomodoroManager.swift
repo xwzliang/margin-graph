@@ -1,0 +1,357 @@
+import Foundation
+import SwiftUI
+
+#if os(macOS)
+import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
+
+@MainActor
+public final class PomodoroManager: ObservableObject {
+    public static let shared = PomodoroManager()
+
+    public static let enabledKey = "MarginGraph.Pomodoro.Enabled"
+    public static let durationMinutesKey = "MarginGraph.Pomodoro.DurationMinutes"
+    public static let defaultDurationMinutes = 25
+    public static let defaultSnoozeMinutes = 5
+    public static let durationRange: ClosedRange<Int> = 1...120
+    public static let presetDurations: [Int] = [15, 25, 45, 60]
+
+    /// Enabled by default on iOS/iPadOS, disabled by default on macOS.
+    #if os(iOS)
+    public static let platformDefaultEnabled: Bool = true
+    #else
+    public static let platformDefaultEnabled: Bool = false
+    #endif
+
+    @Published public var isEnabled: Bool {
+        didSet {
+            defaults.set(isEnabled, forKey: Self.enabledKey)
+            if !isEnabled {
+                isBreakReminderPresented = false
+                isSnoozed = false
+                elapsedSeconds = 0
+                activeTargetSeconds = TimeInterval(durationMinutes * 60)
+                stopTimer()
+            } else {
+                updateTimerState()
+            }
+        }
+    }
+
+    @Published public var durationMinutes: Int {
+        didSet {
+            let clamped = Self.clampDuration(durationMinutes)
+            if clamped != durationMinutes {
+                durationMinutes = clamped
+                return
+            }
+            defaults.set(clamped, forKey: Self.durationMinutesKey)
+            if !isSnoozed {
+                let newTarget = TimeInterval(clamped * 60)
+                activeTargetSeconds = newTarget
+                if elapsedSeconds >= newTarget {
+                    elapsedSeconds = 0
+                }
+            }
+        }
+    }
+
+    @Published public private(set) var elapsedSeconds: TimeInterval = 0
+    @Published public private(set) var isBreakReminderPresented: Bool = false
+    @Published public private(set) var isSnoozed: Bool = false
+    @Published public private(set) var activeSessionStack: [UUID] = []
+    @Published public private(set) var isAppActive: Bool = true
+    @Published public private(set) var isSettingsPresented: Bool = false
+
+    private let defaults: UserDefaults
+    private let nowProvider: () -> Date
+    private let autoScheduleTimer: Bool
+    private var activeTargetSeconds: TimeInterval
+    private var lastTickDate: Date?
+    nonisolated(unsafe) private var timer: Timer?
+    nonisolated(unsafe) private var appLifecycleObservers: [NSObjectProtocol] = []
+
+    /// Caps a single timer tick delta so system sleep/wake jumps do not fire a false break reminder.
+    private static let maxTickDeltaSeconds: TimeInterval = 5.0
+
+    public init(
+        defaults: UserDefaults = .standard,
+        defaultEnabled: Bool = PomodoroManager.platformDefaultEnabled,
+        now: @escaping () -> Date = Date.init,
+        autoScheduleTimer: Bool = true,
+        observeSystemLifecycle: Bool = false
+    ) {
+        self.defaults = defaults
+        self.nowProvider = now
+        self.autoScheduleTimer = autoScheduleTimer
+
+        let resolvedEnabled: Bool
+        if defaults.object(forKey: Self.enabledKey) == nil {
+            resolvedEnabled = defaultEnabled
+        } else {
+            resolvedEnabled = defaults.bool(forKey: Self.enabledKey)
+        }
+
+        let rawDuration = defaults.object(forKey: Self.durationMinutesKey) as? Int
+            ?? Self.defaultDurationMinutes
+        let resolvedDuration = Self.clampDuration(rawDuration)
+
+        self.isEnabled = resolvedEnabled
+        self.durationMinutes = resolvedDuration
+        self.activeTargetSeconds = TimeInterval(resolvedDuration * 60)
+
+        #if os(macOS)
+        if observeSystemLifecycle {
+            self.isAppActive = NSApp?.isActive ?? true
+            installMacLifecycleObservers()
+        }
+        #endif
+    }
+
+    deinit {
+        timer?.invalidate()
+        for observer in appLifecycleObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    public static func clampDuration(_ minutes: Int) -> Int {
+        min(max(minutes, durationRange.lowerBound), durationRange.upperBound)
+    }
+
+    public var isReading: Bool {
+        !activeSessionStack.isEmpty
+    }
+
+    public var isCountingDown: Bool {
+        isEnabled && isReading && isAppActive && !isBreakReminderPresented && !isSettingsPresented
+    }
+
+    public var remainingSeconds: TimeInterval {
+        max(0, activeTargetSeconds - elapsedSeconds)
+    }
+
+    public var formattedRemainingTime: String {
+        let total = Int(ceil(remainingSeconds))
+        let minutes = total / 60
+        let seconds = total % 60
+        return String(format: "%02d:%02d", minutes, seconds)
+    }
+
+    public var statusDescription: String {
+        if !isEnabled {
+            return "Off"
+        }
+        if isBreakReminderPresented {
+            return "Time for a break"
+        }
+        if isCountingDown {
+            let label = isSnoozed ? "snooze remaining" : "remaining"
+            return "\(formattedRemainingTime) \(label)"
+        }
+        if isReading && isSettingsPresented {
+            return "Paused while Settings is open (\(formattedRemainingTime))"
+        }
+        if isReading {
+            return "Paused (\(formattedRemainingTime) remaining)"
+        }
+        if elapsedSeconds > 0 || isSnoozed {
+            return "Paused (\(formattedRemainingTime) remaining)"
+        }
+        return "Starts automatically when reading (\(durationMinutes) min)"
+    }
+
+    public var reminderMessage: String {
+        if isSnoozed {
+            return "Your \(Self.defaultSnoozeMinutes)-minute snooze is up. Step away briefly to rest your eyes and recharge."
+        }
+        let unit = durationMinutes == 1 ? "minute" : "minutes"
+        return "You've been reading for \(durationMinutes) \(unit). Step away briefly to rest your eyes and recharge."
+    }
+
+    public func shouldShowReminder(for sessionID: UUID) -> Bool {
+        isBreakReminderPresented && activeSessionStack.last == sessionID
+    }
+
+    // MARK: - Reading & App Lifecycle
+
+    public func beginReadingSession(id: UUID) {
+        if !activeSessionStack.contains(id) {
+            activeSessionStack.append(id)
+        }
+        updateTimerState()
+    }
+
+    public func endReadingSession(id: UUID) {
+        activeSessionStack.removeAll { $0 == id }
+        updateTimerState()
+    }
+
+    public func setAppActive(_ active: Bool) {
+        guard isAppActive != active else { return }
+        if !active {
+            flushElapsedSinceLastTick()
+        }
+        isAppActive = active
+        updateTimerState()
+    }
+
+    public func setSettingsPresented(_ presented: Bool) {
+        guard isSettingsPresented != presented else { return }
+        if presented {
+            flushElapsedSinceLastTick()
+        }
+        isSettingsPresented = presented
+        updateTimerState()
+    }
+
+    // MARK: - Actions
+
+    public func takeBreak() {
+        isBreakReminderPresented = false
+        isSnoozed = false
+        elapsedSeconds = 0
+        activeTargetSeconds = TimeInterval(durationMinutes * 60)
+        lastTickDate = isCountingDown ? nowProvider() : nil
+        updateTimerState()
+    }
+
+    public func snooze(minutes: Int = PomodoroManager.defaultSnoozeMinutes) {
+        let clamped = max(1, minutes)
+        isBreakReminderPresented = false
+        isSnoozed = true
+        elapsedSeconds = 0
+        activeTargetSeconds = TimeInterval(clamped * 60)
+        lastTickDate = isCountingDown ? nowProvider() : nil
+        updateTimerState()
+    }
+
+    public func reset() {
+        isBreakReminderPresented = false
+        isSnoozed = false
+        elapsedSeconds = 0
+        activeTargetSeconds = TimeInterval(durationMinutes * 60)
+        lastTickDate = isCountingDown ? nowProvider() : nil
+        updateTimerState()
+    }
+
+    /// Advances the timer by the current wall-clock delta since the last tick.
+    public func tick() {
+        guard isCountingDown else {
+            lastTickDate = nil
+            return
+        }
+        let now = nowProvider()
+        guard let last = lastTickDate else {
+            lastTickDate = now
+            return
+        }
+        let rawDelta = now.timeIntervalSince(last)
+        lastTickDate = now
+        let delta = max(0, min(rawDelta, Self.maxTickDeltaSeconds))
+        advance(by: delta)
+    }
+
+    /// Directly advances elapsed reading time (useful for deterministic unit tests).
+    public func advance(by seconds: TimeInterval) {
+        guard isCountingDown, seconds > 0 else { return }
+        elapsedSeconds += seconds
+        if elapsedSeconds >= activeTargetSeconds {
+            elapsedSeconds = activeTargetSeconds
+            triggerBreakReminder()
+        }
+    }
+
+    // MARK: - Internal
+
+    private func triggerBreakReminder() {
+        stopTimer()
+        isBreakReminderPresented = true
+        #if canImport(UIKit)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        #endif
+    }
+
+    private func flushElapsedSinceLastTick() {
+        guard isCountingDown, let last = lastTickDate else {
+            lastTickDate = nil
+            return
+        }
+        let now = nowProvider()
+        let rawDelta = now.timeIntervalSince(last)
+        lastTickDate = nil
+        let delta = max(0, min(rawDelta, Self.maxTickDeltaSeconds))
+        if delta > 0 {
+            elapsedSeconds = min(activeTargetSeconds, elapsedSeconds + delta)
+            if elapsedSeconds >= activeTargetSeconds {
+                triggerBreakReminder()
+            }
+        }
+    }
+
+    private func updateTimerState() {
+        if isCountingDown {
+            if lastTickDate == nil {
+                lastTickDate = nowProvider()
+            }
+            if autoScheduleTimer && timer == nil {
+                let scheduled = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        self?.tick()
+                    }
+                }
+                RunLoop.main.add(scheduled, forMode: .common)
+                timer = scheduled
+            }
+        } else {
+            stopTimer()
+        }
+    }
+
+    private func stopTimer() {
+        timer?.invalidate()
+        timer = nil
+        lastTickDate = nil
+    }
+
+    #if os(macOS)
+    private func installMacLifecycleObservers() {
+        let center = NotificationCenter.default
+        let became = center.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.setAppActive(true)
+            }
+        }
+        let resigned = center.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.setAppActive(false)
+            }
+        }
+        appLifecycleObservers = [became, resigned]
+    }
+    #endif
+}
+
+// MARK: - App-Wide Shared Instance Wiring
+
+public extension PomodoroManager {
+    /// Installs system lifecycle observers once for the shared singleton on macOS.
+    func startObservingSystemLifecycle() {
+        #if os(macOS)
+        guard appLifecycleObservers.isEmpty else { return }
+        isAppActive = NSApp?.isActive ?? true
+        installMacLifecycleObservers()
+        updateTimerState()
+        #endif
+    }
+}

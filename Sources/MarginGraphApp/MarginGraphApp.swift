@@ -4322,6 +4322,7 @@ struct StudyWorkspaceView: View {
     @State private var readerControlsRevealed = false
     @State private var pillGlobalFrame: CGRect = .null
     @State private var toolbarCutouts: [String: NotebookDivider.FloatingToolbarCutout] = [:]
+    @State private var pomodoroSessionID = UUID()
     @AppStorage("MarginGraph.showsSplitDocumentTabs") private var showsSplitDocumentTabs = true
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
 
@@ -4586,7 +4587,12 @@ struct StudyWorkspaceView: View {
                                                                 includesNotebookLink: includesNotebookLink)
             }
         }
+        .onAppear {
+            PomodoroManager.shared.startObservingSystemLifecycle()
+            PomodoroManager.shared.beginReadingSession(id: pomodoroSessionID)
+        }
         .onDisappear {
+            PomodoroManager.shared.endReadingSession(id: pomodoroSessionID)
             commitDebounceTask?.cancel()
             commitDebounceTask = nil
             NSCursor.arrow.set()
@@ -5381,6 +5387,7 @@ struct MarginGraphApp: App {
                 model.referenceWorkspace.refreshCloud(url)
             }
             .modifier(AppSettings(presented: $settings))
+            .pomodoroBreakReminder()
             .alert("Database Error", isPresented: Binding(
                 get: { model.databaseErrorMessage != nil },
                 set: { if !$0 { model.databaseErrorMessage = nil } }
@@ -5426,6 +5433,7 @@ struct MarginGraphApp: App {
             .onChange(of: model.activeDocument?.id) { updateWatchdogContext() }
             .onChange(of: model.selectedTopic?.id) { updateWatchdogContext() }
             .onAppear {
+                PomodoroManager.shared.startObservingSystemLifecycle()
                 updateWatchdogContext()
                 DispatchQueue.main.async {
                     NSApp.setActivationPolicy(.regular)

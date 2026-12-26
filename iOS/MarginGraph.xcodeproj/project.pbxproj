@@ -112,6 +112,8 @@
 		D1C700050000400080000001 /* DictionaryLookupPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C700050000400080000002 /* DictionaryLookupPopoverView.swift */; };
 		D1C700060000400080000001 /* DictionarySettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C700060000400080000002 /* DictionarySettingsView.swift */; };
 		D1C700070000400080000001 /* DictionarySpeaker.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C700070000400080000002 /* DictionarySpeaker.swift */; };
+		F0D000010000400080000001 /* PomodoroManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0D000010000400080000002 /* PomodoroManager.swift */; };
+		F0D000020000400080000001 /* PomodoroBreakReminderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0D000020000400080000002 /* PomodoroBreakReminderView.swift */; };
 		E0B211AEA7DF423B991AF010 /* StudyToolbarMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0B211AEA7DF423B991AF011 /* StudyToolbarMenu.swift */; };
 		5C99F1DCFA6F4DFA9D7BFA9B /* OrgLiteratureLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2589A4994FEE4A889FBE7C41 /* OrgLiteratureLibrary.swift */; };
 		931360AAE1C540CDA47B4A01 /* BibTeXEntryDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13084B4D2EAB400092079C45 /* BibTeXEntryDraft.swift */; };
@@ -330,6 +332,8 @@
 		D1C700050000400080000002 /* DictionaryLookupPopoverView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DictionaryLookupPopoverView.swift; path = ../Sources/MarginGraphCore/Views/Dictionary/DictionaryLookupPopoverView.swift; sourceTree = "<group>"; };
 		D1C700060000400080000002 /* DictionarySettingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DictionarySettingsView.swift; path = ../Sources/MarginGraphCore/Views/Dictionary/DictionarySettingsView.swift; sourceTree = "<group>"; };
 		D1C700070000400080000002 /* DictionarySpeaker.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DictionarySpeaker.swift; path = ../Sources/MarginGraphCore/Dictionary/DictionarySpeaker.swift; sourceTree = "<group>"; };
+		F0D000010000400080000002 /* PomodoroManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PomodoroManager.swift; path = ../Sources/MarginGraphCore/Pomodoro/PomodoroManager.swift; sourceTree = "<group>"; };
+		F0D000020000400080000002 /* PomodoroBreakReminderView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PomodoroBreakReminderView.swift; path = ../Sources/MarginGraphCore/Views/PomodoroBreakReminderView.swift; sourceTree = "<group>"; };
 		E0B211AEA7DF423B991AF011 /* StudyToolbarMenu.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudyToolbarMenu.swift; path = ../Sources/MarginGraphCore/Views/StudyToolbarMenu.swift; sourceTree = "<group>"; };
 		2589A4994FEE4A889FBE7C41 /* OrgLiteratureLibrary.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = OrgLiteratureLibrary.swift; path = ../Sources/MarginGraphCore/Reference/OrgLiteratureLibrary.swift; sourceTree = "<group>"; };
 		13084B4D2EAB400092079C45 /* BibTeXEntryDraft.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BibTeXEntryDraft.swift; path = ../Sources/MarginGraphCore/Reference/BibTeXEntryDraft.swift; sourceTree = "<group>"; };
@@ -666,6 +670,8 @@
 				D1C700050000400080000002 /* DictionaryLookupPopoverView.swift */,
 				D1C700060000400080000002 /* DictionarySettingsView.swift */,
 				D1C700070000400080000002 /* DictionarySpeaker.swift */,
+				F0D000010000400080000002 /* PomodoroManager.swift */,
+				F0D000020000400080000002 /* PomodoroBreakReminderView.swift */,
 				E0B211AEA7DF423B991AF011 /* StudyToolbarMenu.swift */,
 				2589A4994FEE4A889FBE7C41 /* OrgLiteratureLibrary.swift */,
 				13084B4D2EAB400092079C45 /* BibTeXEntryDraft.swift */,
@@ -1012,6 +1018,8 @@
 				D1C700050000400080000001 /* DictionaryLookupPopoverView.swift in Sources */,
 				D1C700060000400080000001 /* DictionarySettingsView.swift in Sources */,
 				D1C700070000400080000001 /* DictionarySpeaker.swift in Sources */,
+				F0D000010000400080000001 /* PomodoroManager.swift in Sources */,
+				F0D000020000400080000001 /* PomodoroBreakReminderView.swift in Sources */,
 				E0B211AEA7DF423B991AF010 /* StudyToolbarMenu.swift in Sources */,
 				5C99F1DCFA6F4DFA9D7BFA9B /* OrgLiteratureLibrary.swift in Sources */,
 				931360AAE1C540CDA47B4A01 /* BibTeXEntryDraft.swift in Sources */,

@@ -1925,6 +1925,7 @@ struct Reader: View {
   @State private var lookupRequest: DictionaryLookupRequest?
   @State private var showDictionarySettings = false
   @State private var appleDictionaryTerm: AppleDictionaryTerm?
+  @State private var pomodoroSessionID = UUID()
   // PDF selections and new media excerpts show the card row without
   // a second floating toolbar. Tapping a map card opens both.
   private struct MapActions {
@@ -2930,7 +2931,13 @@ struct Reader: View {
       .presentationBackground(.clear)
     }
     .environment(\.zettelSourceDocument, pages.book)
+    .pomodoroBreakReminder(sessionID: pomodoroSessionID)
+    .onAppear {
+      PomodoroManager.shared.setAppActive(scenePhase == .active)
+      PomodoroManager.shared.beginReadingSession(id: pomodoroSessionID)
+    }
     .onDisappear {
+      PomodoroManager.shared.endReadingSession(id: pomodoroSessionID)
       mapPosition.finishPresentation()
       // A full-screen presentation temporarily hides this reader while
       // the same AVPlayer continues to own the current passage and rate.
@@ -2945,6 +2952,7 @@ struct Reader: View {
     }
     .onChange(of: ink != nil) { receiveNotebookChange() }
     .onChange(of: scenePhase) {
+      PomodoroManager.shared.setAppActive(scenePhase == .active)
       if scenePhase != .active {
         mapPosition.finishPresentation()
         pages.flushPosition(savePosition)

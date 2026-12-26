@@ -604,6 +604,7 @@ public struct AppSettings: ViewModifier {
     @Binding private var presented: Bool
     @AppStorage("MarginGraph.InterfaceTheme") private var theme = InterfaceTheme.system
     @ObservedObject private var dictionaryManager = DictionaryManager.shared
+    @ObservedObject private var pomodoro = PomodoroManager.shared
     @State private var showDictionaries = false
 
     public init(presented: Binding<Bool>) {
@@ -652,6 +653,92 @@ public struct AppSettings: ViewModifier {
                                         .accessibilityAddTraits(theme == choice ? .isSelected : [])
                                     }
                                     Divider().padding(.vertical, 8)
+                                    Text("Pomodoro Timer").font(.headline).padding(.vertical, 6)
+                                    Toggle(isOn: $pomodoro.isEnabled) {
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text("Break Reminder")
+                                            Text("Remind you to take a break while reading")
+                                                .font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .padding(.horizontal, 12).frame(minHeight: 44)
+                                    .accessibilityIdentifier("settings.pomodoro.enabled")
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: "timer").frame(width: 20)
+                                            Text("Duration")
+                                            Spacer()
+                                            Text("\(pomodoro.durationMinutes) min")
+                                                .monospacedDigit()
+                                                .foregroundStyle(.secondary)
+                                                .accessibilityIdentifier("settings.pomodoro.durationValue")
+                                            Stepper("Duration", value: $pomodoro.durationMinutes, in: PomodoroManager.durationRange)
+                                                .labelsHidden()
+                                                .accessibilityLabel("Pomodoro duration in minutes")
+                                                .accessibilityValue("\(pomodoro.durationMinutes) minutes")
+                                                .accessibilityIdentifier("settings.pomodoro.durationStepper")
+                                        }
+                                        .padding(.horizontal, 12).frame(minHeight: 44)
+                                        HStack(spacing: 8) {
+                                            ForEach(PomodoroManager.presetDurations, id: \.self) { minutes in
+                                                let selected = pomodoro.durationMinutes == minutes
+                                                #if os(iOS)
+                                                let presetHeight: CGFloat = 44
+                                                #else
+                                                let presetHeight: CGFloat = 28
+                                                #endif
+                                                Button {
+                                                    pomodoro.durationMinutes = minutes
+                                                } label: {
+                                                    Text("\(minutes)m")
+                                                        .font(.caption.weight(selected ? .semibold : .regular))
+                                                        .monospacedDigit()
+                                                        .frame(maxWidth: .infinity, minHeight: presetHeight)
+                                                        .background(
+                                                            selected ? Color.accentColor.opacity(0.16) : MarginNoteTheme.control,
+                                                            in: RoundedRectangle(cornerRadius: 8)
+                                                        )
+                                                        .foregroundStyle(selected ? Color.accentColor : .primary)
+                                                        .overlay(
+                                                            RoundedRectangle(cornerRadius: 8)
+                                                                .stroke(selected ? Color.accentColor.opacity(0.45) : Color.clear, lineWidth: 1)
+                                                        )
+                                                        .contentShape(Rectangle())
+                                                }
+                                                .buttonStyle(.plain)
+                                                .accessibilityLabel("\(minutes) minutes")
+                                                .accessibilityAddTraits(selected ? .isSelected : [])
+                                                .accessibilityIdentifier("settings.pomodoro.preset.\(minutes)")
+                                            }
+                                        }
+                                        .padding(.horizontal, 12)
+                                        if pomodoro.isEnabled {
+                                            HStack(spacing: 6) {
+                                                Image(systemName: pomodoro.isCountingDown ? "clock.fill" : "clock")
+                                                    .font(.caption)
+                                                    .foregroundStyle(pomodoro.isCountingDown ? Color.accentColor : .secondary)
+                                                Text(pomodoro.statusDescription)
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                                    .monospacedDigit()
+                                                Spacer()
+                                                if pomodoro.elapsedSeconds > 0 || pomodoro.isSnoozed {
+                                                    Button("Reset") {
+                                                        pomodoro.reset()
+                                                    }
+                                                    .buttonStyle(.plain)
+                                                    .font(.caption.weight(.medium))
+                                                    .foregroundStyle(Color.accentColor)
+                                                    .frame(minWidth: 44, minHeight: 28)
+                                                }
+                                            }
+                                            .padding(.horizontal, 12)
+                                            .padding(.top, 2)
+                                        }
+                                    }
+                                    .opacity(pomodoro.isEnabled ? 1 : 0.55)
+                                    .disabled(!pomodoro.isEnabled)
+                                    Divider().padding(.vertical, 8)
                                     Text("Dictionaries").font(.headline).padding(.vertical, 6)
                                     Toggle("Apple Built-in Dictionary", isOn: $dictionaryManager.useAppleDictionary)
                                         .padding(.horizontal, 12).frame(minHeight: 40)
@@ -672,7 +759,7 @@ public struct AppSettings: ViewModifier {
                                     }
                                     .buttonStyle(.plain)
                                 }.padding(.top, 8)
-                            }.frame(maxHeight: 330)
+                            }.frame(maxHeight: 460)
                         }
                         .padding(.horizontal, 18).padding(.vertical, 12)
                         .frame(maxWidth: 380)
@@ -683,6 +770,12 @@ public struct AppSettings: ViewModifier {
                         .accessibilityAddTraits(.isModal)
                     }
                 }
+            }
+            .onAppear {
+                pomodoro.setSettingsPresented(presented)
+            }
+            .onChange(of: presented) { _, isPresented in
+                pomodoro.setSettingsPresented(isPresented)
             }
             .sheet(isPresented: $showDictionaries) {
                 DictionarySettingsView(manager: dictionaryManager, onDismiss: { showDictionaries = false })
