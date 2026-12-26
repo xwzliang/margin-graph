@@ -107,7 +107,15 @@ struct PDFNoteMenu: View {
 /// interfering with or being prevented by PDFKit / UIKit selection gestures.
 private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecognizerDelegate {
   private var activeTouches = NSHashTable<UITouch>.weakObjects()
-  var hasActiveTouches: Bool { activeTouches.anyObject != nil }
+  private func pruneStaleTouches() {
+    for touch in activeTouches.allObjects where touch.phase == .ended || touch.phase == .cancelled {
+      activeTouches.remove(touch)
+    }
+  }
+  var hasActiveTouches: Bool {
+    pruneStaleTouches()
+    return activeTouches.anyObject != nil
+  }
   var shouldIgnoreTouch: ((UITouch) -> Bool)?
   var onTouchesBegan: (() -> Void)?
   var onTouchesMoved: (() -> Void)?
@@ -130,13 +138,15 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   }
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-    let wasEmpty = !hasActiveTouches
+    pruneStaleTouches()
+    let hasFreshBegin = touches.contains { $0.phase == .began }
     for touch in touches { activeTouches.add(touch) }
     super.touchesBegan(touches, with: event)
-    if wasEmpty { onTouchesBegan?() }
+    if hasFreshBegin { onTouchesBegan?() }
   }
 
   override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+    pruneStaleTouches()
     for touch in touches { activeTouches.add(touch) }
     super.touchesMoved(touches, with: event)
     onTouchesMoved?()
@@ -144,6 +154,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
 
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
     for touch in touches { activeTouches.remove(touch) }
+    pruneStaleTouches()
     super.touchesEnded(touches, with: event)
     if !hasActiveTouches {
       onTouchesEnded?()
@@ -152,6 +163,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
 
   override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
     for touch in touches { activeTouches.remove(touch) }
+    pruneStaleTouches()
     super.touchesCancelled(touches, with: event)
     if !hasActiveTouches {
       onTouchesEnded?()
@@ -226,6 +238,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   private var isClearingSuppressedSelection = false
   private var isSnappingTrailingPunctuation = false
   private var lastSelectionChangeTime: TimeInterval = 0
+  private var lastMenuDismissTime: TimeInterval = 0
   private var settleTask: Task<Void, Never>?
 
   // Ask before PDFKit resizes. A selected card may be several pages away
@@ -249,6 +262,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
     settleTask?.cancel()
     settleTask = nil
     isAdjustingSelection = false
+    suppressToolbarForCurrentTouch = false
     reader.draggedLines = lines
     isSettingDragSelection = true
     reader.setCurrentSelection(selection, animate: false)
@@ -299,7 +313,10 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
                                            name: .PDFViewDocumentChanged, object: pdf)
     touchObserver.shouldIgnoreTouch = { [weak self] touch in
       guard let self else { return false }
-      return !self.strip.isHidden && self.strip.bounds.contains(touch.location(in: self.strip))
+      if !self.strip.isHidden && self.strip.bounds.contains(touch.location(in: self.strip)) {
+        return true
+      }
+      return !self.pdf.bounds.contains(touch.location(in: self.pdf))
     }
     touchObserver.onTouchesBegan = { [weak self] in
       self?.suppressToolbarForCurrentTouch = false
@@ -347,10 +364,15 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   }
 
   var isVisible: Bool { !isHidden }
+  var isSuppressedForTesting: Bool { suppressToolbarForCurrentTouch }
 
   func suppressCurrentTouch() {
     suppressToolbarForCurrentTouch = true
     dismissImmediately()
+  }
+
+  func clearSuppression() {
+    suppressToolbarForCurrentTouch = false
   }
 
   func dismissImmediately() {
@@ -388,11 +410,16 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
 
   private func hasActiveSelectionGesture(in view: UIView) -> Bool {
     if view === self || view === strip { return false }
+    let touchesActive = touchObserver.hasActiveTouches
     if let recognizers = view.gestureRecognizers {
       for recognizer in recognizers where recognizer !== touchObserver {
         guard recognizer.state == .began || recognizer.state == .changed else { continue }
         if recognizer is UIPinchGestureRecognizer { continue }
         if let scroll = view as? UIScrollView, recognizer === scroll.panGestureRecognizer { continue }
+        // Ignore phantom long-press or pan recognizers that remain stuck after all fingers lift.
+        if !touchesActive && recognizer.numberOfTouches == 0 {
+          if recognizer is UILongPressGestureRecognizer || recognizer is UIPanGestureRecognizer { continue }
+        }
         return true
       }
     }
@@ -400,6 +427,13 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       if hasActiveSelectionGesture(in: subview) { return true }
     }
     return false
+  }
+
+  private func dismissSystemEditMenuIfNeeded(force: Bool = false) {
+    let now = ProcessInfo.processInfo.systemUptime
+    guard force || now - lastMenuDismissTime >= 0.15 else { return }
+    lastMenuDismissTime = now
+    (pdf as? NotebookPDFView)?.dismissSystemEditMenu()
   }
 
   private func handleTouchesMoved() {
@@ -422,10 +456,10 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       settleTask?.cancel()
       settleTask = nil
       isAdjustingSelection = false
-      if !snapTrailingPunctuationIfNeeded() && !pageBounds.isEmpty {
-        updateButtons(force: false)
+      if !snapTrailingPunctuationIfNeeded() {
+        refreshSelection(force: false)
       }
-      (pdf as? NotebookPDFView)?.dismissSystemEditMenu()
+      dismissSystemEditMenuIfNeeded(force: true)
       setNeedsLayout()
       layoutIfNeeded()
     } else {
@@ -449,19 +483,25 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   }
 
   private func scheduleSelectionSettle() {
-    settleTask?.cancel()
+    guard settleTask == nil else { return }
+    let startedAt = ProcessInfo.processInfo.systemUptime
     settleTask = Task { @MainActor [weak self] in
+      defer { self?.settleTask = nil }
       while !Task.isCancelled {
-        try? await Task.sleep(nanoseconds: 20_000_000)
+        try? await Task.sleep(nanoseconds: 25_000_000)
         guard !Task.isCancelled, let self else { return }
-        let busy = self.handleAdjusting || self.touchObserver.hasActiveTouches || self.hasActiveSelectionGesture()
-        let quiet = ProcessInfo.processInfo.systemUptime - self.lastSelectionChangeTime >= 0.025
-        if !busy && quiet {
+        let now = ProcessInfo.processInfo.systemUptime
+        let touchesActive = self.touchObserver.hasActiveTouches
+        let busy = self.handleAdjusting || touchesActive || self.hasActiveSelectionGesture()
+        let quiet = now - self.lastSelectionChangeTime >= 0.03
+        // Safety valve: never stay stuck waiting on a phantom recognizer after all fingers lift.
+        let timedOutWithoutTouches = !self.handleAdjusting && !touchesActive && now - max(startedAt, self.lastSelectionChangeTime) >= 0.25
+        if (!busy && quiet) || timedOutWithoutTouches {
           self.isAdjustingSelection = false
-          if !self.snapTrailingPunctuationIfNeeded() && !self.pageBounds.isEmpty {
-            self.updateButtons(force: false)
+          if !self.snapTrailingPunctuationIfNeeded() {
+            self.refreshSelection(force: false)
           }
-          (self.pdf as? NotebookPDFView)?.dismissSystemEditMenu()
+          self.dismissSystemEditMenuIfNeeded(force: true)
           self.setNeedsLayout()
           self.layoutIfNeeded()
           return
@@ -539,6 +579,16 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       strip.isHidden = true
       pill.isHidden = true
       reportToolbarFrame(nil)
+      lastSelectionChangeTime = ProcessInfo.processInfo.systemUptime
+      // Defer expensive line-rect extraction & footer filtering until the finger lifts,
+      // avoiding main-thread drag lag on iOS. Keep selection cleared cleanly if empty.
+      if pdf.currentSelection == nil && draggedLines.isEmpty {
+        refreshSelection(force: false)
+        return
+      }
+      dismissSystemEditMenuIfNeeded()
+      scheduleSelectionSettle()
+      return
     }
     refreshSelection(force: false)
     guard !showingSaved, !selectionLines.isEmpty else {
@@ -547,11 +597,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       isAdjustingSelection = false
       return
     }
-    (pdf as? NotebookPDFView)?.dismissSystemEditMenu()
-    if activeGesture {
-      lastSelectionChangeTime = ProcessInfo.processInfo.systemUptime
-      scheduleSelectionSettle()
-    }
+    dismissSystemEditMenuIfNeeded(force: true)
   }
 
   private func refreshSelection(force: Bool, resetScroll: Bool = false) {
@@ -572,7 +618,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
         }
       }
     }
-    if perform != nil && draggedLines != selectionLines { (pdf as? NotebookPDFView)?.draggedLines = [] }
+    if perform != nil && !handleAdjusting && draggedLines != selectionLines { (pdf as? NotebookPDFView)?.draggedLines = [] }
     updateHandles()
     showingSaved = selectionLines.isEmpty && saved != nil && savedAction != nil
     if showingSaved, let saved, let document = pdf.document {

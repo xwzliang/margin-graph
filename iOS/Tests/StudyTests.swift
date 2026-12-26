@@ -5015,6 +5015,42 @@ extension StudyTests {
     }
   }
 
+  @MainActor func testClampedTextPointAtBottomMarginAndSuppressionRecovery() throws {
+    let view = NotebookPDFView()
+    let host = ReaderPDFHost(view)
+    host.frame = CGRect(x: 0, y: 0, width: 600, height: 700)
+    let pdf = try XCTUnwrap(PDFDocument(url: samplePDF()))
+    view.document = pdf
+    host.layoutIfNeeded()
+
+    let page = try XCTUnwrap(pdf.page(at: 0))
+    let lines = view.readableLineBounds(on: page)
+    XCTAssertFalse(lines.isEmpty)
+    let lastLine = try XCTUnwrap(lines.min(by: { $0.minY < $1.minY }))
+
+    // Dragging deep into the bottom blank area snaps slightly past maxX to capture trailing punctuation.
+    let clamped = view.clampedTextPoint(on: page, at: CGPoint(x: lastLine.minX + 10, y: max(0, lastLine.minY - 80)))
+    XCTAssertEqual(clamped.y, lastLine.midY, accuracy: 0.5)
+    XCTAssertEqual(clamped.x, lastLine.maxX + 1.0, accuracy: 0.5)
+
+    // Selection still resolves to non-empty text ending at the last line when clamped.
+    let firstLine = try XCTUnwrap(lines.max(by: { $0.maxY < $1.maxY }))
+    let sel = try XCTUnwrap(pdf.selection(from: page, at: CGPoint(x: firstLine.minX + 2, y: firstLine.midY),
+                                          to: page, at: clamped))
+    XCTAssertFalse((sel.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+    // Suppression from a prior long-press lookup clears cleanly on a subsequent drag selection.
+    let bar = host.selectionBar
+    bar.configure(hasSelectedCard: false, covers: nil, perform: { _ in })
+    bar.suppressCurrentTouch()
+    XCTAssertTrue(bar.isSuppressedForTesting)
+    XCTAssertFalse(bar.isVisible)
+
+    bar.setDragSelection(sel)
+    XCTAssertFalse(bar.isSuppressedForTesting)
+    XCTAssertTrue(bar.isVisible)
+  }
+
   func testPDFSelectionEditUndoPreservesOtherFields() throws {
     let db = try Database(inMemory: true)
     let topic = Topic(title: "Field notes")

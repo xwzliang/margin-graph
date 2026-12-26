@@ -58,6 +58,8 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
     return pan
   }()
   private var textStart: (PDFPage, CGPoint)?
+  private var lastDragSelection: PDFSelection?
+  private var lastPreviewKey: (Int, CGPoint)?
   private let preview = CAShapeLayer()
   var textTool: MarginNotePDFTool? {
     didSet {
@@ -74,7 +76,7 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
     guard let page = pdf.page(for: point, nearest: false) else { return nil }
     let location = pdf.convert(point, to: page)
     guard let word = pdf.readableSelection(page.selectionForWord(at: location)),
-          pdf.convert(word.bounds(for: page), from: page).contains(point) else { return nil }
+          pdf.convert(word.bounds(for: page), from: page).insetBy(dx: -4, dy: -6).contains(point) else { return nil }
     // Select Area follows the Mac reader's word anchor. Text Excerpt
     // retains the exact starting character for partial-word selections.
     if textTool == .list, let document = pdf.document,
@@ -103,23 +105,43 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
   private func clearPreview() {
     preview.removeFromSuperlayer()
     textStart = nil
+    lastDragSelection = nil
+    lastPreviewKey = nil
   }
 
   @objc private func selectText(_ pan: UIPanGestureRecognizer) {
     let point = pan.location(in: pdf)
     guard pan.state == .began || pan.state == .changed || pan.state == .ended,
           let (page, start) = textStart, let document = pdf.document, page.document === document,
-          let end = pdf.page(for: point, nearest: true) else { clearPreview(); return }
-    let endPoint = pdf.convert(point, to: end)
+          let end = pdf.selectionTargetPage(for: point, startingOn: page) else {
+      if pan.state == .ended, let fallback = lastDragSelection {
+        clearPreview()
+        selectionBar.setDragSelection(fallback)
+      } else {
+        clearPreview()
+      }
+      return
+    }
+    let rawEndPoint = pdf.convert(point, to: end)
+    let endPoint = pdf.clampedTextPoint(on: end, at: rawEndPoint)
+    let endPageIndex = document.index(for: end)
+    if pan.state == .changed,
+       let lastPreviewKey,
+       lastPreviewKey.0 == endPageIndex,
+       abs(lastPreviewKey.1.x - endPoint.x) < 1.0,
+       abs(lastPreviewKey.1.y - endPoint.y) < 1.0 {
+      return
+    }
+    lastPreviewKey = (endPageIndex, endPoint)
     // Snap on release only. Looking up every line on both pages while
     // dragging is expensive, especially in long, multi-column papers.
     let selection: PDFSelection?
     if textTool == .list && pan.state == .ended {
       selection = pdf.readableSelection(PDFHighlightResolver.selection(
         in: document, startPage: document.index(for: page), startPoint: start,
-        endPage: document.index(for: end), endPoint: endPoint))
+        endPage: endPageIndex, endPoint: endPoint))
     } else if pan.state == .ended {
-      let forward = document.index(for: page) < document.index(for: end)
+      let forward = document.index(for: page) < endPageIndex
         || (page === end && (start.y > endPoint.y + 6 || (abs(start.y - endPoint.y) <= 6 && start.x <= endPoint.x)))
       let startAnchor = forward ? start : endPoint
       selection = pdf.readableSelection(document.selection(from: page, at: start, to: end, at: endPoint))
@@ -127,9 +149,16 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
     } else {
       selection = pdf.readableSelection(document.selection(from: page, at: start, to: end, at: endPoint))
     }
+    if let selection, let text = selection.string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      lastDragSelection = selection
+    }
     if pan.state == .ended {
+      let rawFinal = selection ?? lastDragSelection
+      let finalSelection = rawFinal.flatMap {
+        pdf.readableSelection(PDFHighlightResolver.includingTrailingSentencePunctuation($0)) ?? $0
+      }
       clearPreview()
-      if let selection { selectionBar.setDragSelection(selection) }
+      if let finalSelection { selectionBar.setDragSelection(finalSelection) }
       return
     }
     // Publish a selection only at lift-off. Rebuilding the passage toolbar
@@ -139,11 +168,15 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
       preview.fillColor = UIColor(MarginNoteTheme.pdfDraftColor).cgColor
       pdf.layer.addSublayer(preview)
     }
+    let activeSelection = selection ?? lastDragSelection
     let path = CGMutablePath()
-    for line in selection?.selectionsByLine() ?? [] {
+    for line in activeSelection?.selectionsByLine() ?? [] {
       for page in line.pages { path.addRect(pdf.convert(line.bounds(for: page), from: page)) }
     }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
     preview.path = path
+    CATransaction.commit()
   }
 
   @objc private func readerScrolled(_ pan: UIPanGestureRecognizer) {
@@ -651,6 +684,64 @@ struct PDFNoteHit {
   var draggedLines: [HighlightRect] = []
   let pageNumbers = PDFPageNumberFilter()
   var hidesPageNumbers = false
+  private weak var cachedLineBoundsDocument: PDFDocument?
+  private var cachedLineBoundsHidesPageNumbers = false
+  private var cachedLineBounds: [Int: [CGRect]] = [:]
+
+  /// Cached readable line rectangles for `page`, excluding detected page-number
+  /// footers when `hidesPageNumbers` is enabled.
+  func readableLineBounds(on page: PDFPage) -> [CGRect] {
+    guard let document, page.document === document else { return [] }
+    if cachedLineBoundsDocument !== document || cachedLineBoundsHidesPageNumbers != hidesPageNumbers {
+      cachedLineBoundsDocument = document
+      cachedLineBoundsHidesPageNumbers = hidesPageNumbers
+      cachedLineBounds.removeAll()
+    }
+    let index = document.index(for: page)
+    guard index != NSNotFound else { return [] }
+    if let cached = cachedLineBounds[index] { return cached }
+    let crop = page.bounds(for: displayBox)
+    guard let full = page.selection(for: crop) else {
+      cachedLineBounds[index] = []
+      return []
+    }
+    let filtered = hidesPageNumbers ? pageNumbers.excludingPageNumbers(from: full) : full
+    let lines = (filtered?.selectionsByLine() ?? []).compactMap { line -> CGRect? in
+      let rect = line.bounds(for: page)
+      return (!rect.isNull && !rect.isEmpty && rect.width > 0 && rect.height > 0) ? rect : nil
+    }
+    cachedLineBounds[index] = lines
+    return lines
+  }
+
+  /// Clamps a page-space drag point onto the nearest readable line on `page` so
+  /// selections dragged into the bottom blank margin stay snapped to the last line.
+  func clampedTextPoint(on page: PDFPage, at point: CGPoint, bottomMarginSnapToEnd: Bool = true) -> CGPoint {
+    let lines = readableLineBounds(on: page)
+    guard !lines.isEmpty else { return point }
+    return PDFHighlightResolver.clampPoint(point, toLineBounds: lines, bottomMarginSnapToEnd: bottomMarginSnapToEnd)
+  }
+
+  /// Resolves the target page for a drag point while staying on `anchorPage`
+  /// when the finger is in the bottom/top blank margin or gap before the next
+  /// page's first readable text line.
+  func selectionTargetPage(for point: CGPoint, startingOn anchorPage: PDFPage) -> PDFPage? {
+    guard let document, anchorPage.document === document else { return page(for: point, nearest: true) }
+    if let direct = page(for: point, nearest: false) { return direct }
+    guard let nearest = page(for: point, nearest: true) else { return anchorPage }
+    guard nearest !== anchorPage else { return anchorPage }
+    let anchorIdx = document.index(for: anchorPage)
+    let nearestIdx = document.index(for: nearest)
+    let lines = readableLineBounds(on: nearest)
+    if nearestIdx > anchorIdx, let firstLine = lines.max(by: { $0.maxY < $1.maxY }) {
+      let topTextRect = convert(firstLine, from: nearest)
+      if point.y < topTextRect.minY { return anchorPage }
+    } else if nearestIdx < anchorIdx, let lastLine = lines.min(by: { $0.minY < $1.minY }) {
+      let bottomTextRect = convert(lastLine, from: nearest)
+      if point.y > bottomTextRect.maxY { return anchorPage }
+    }
+    return nearest
+  }
   var pendingReadingOffset: PDFDestination?
   fileprivate var didRestorePage: ((Int) -> Void)?
   fileprivate var onScrollOffsetChange: (() -> Void)?

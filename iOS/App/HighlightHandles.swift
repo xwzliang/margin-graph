@@ -181,6 +181,7 @@ struct HighlightResize {
   private var finger = CGPoint.zero
   private var displayLink: CADisplayLink?
   private var lastPoint: CGPoint?
+  private var lastDragSelection: PDFSelection?
 
   init(pdf: PDFView) {
     self.pdf = pdf
@@ -401,18 +402,31 @@ struct HighlightResize {
     guard let doc = document, pdf.document === doc, let moving, let target else { return nil }
     let first = moving === start
     let point = pdf.convert(CGPoint(x: touch.x - offset.x, y: touch.y - offset.y), from: self)
-    guard let page = pdf.page(for: point, nearest: true),
-          let fixed = first ? target.lines.last : target.lines.first,
+    guard let fixed = first ? target.lines.last : target.lines.first,
           let fixedPage = doc.page(at: fixed.page) else { return nil }
-    let pos = pdf.convert(point, to: page)
+    let reader = pdf as? NotebookPDFView
+    guard let page = reader?.selectionTargetPage(for: point, startingOn: fixedPage)
+            ?? pdf.page(for: point, nearest: true) else { return lastDragSelection }
+    let rawPos = pdf.convert(point, to: page)
+    let pos = reader?.clampedTextPoint(on: page, at: rawPos) ?? rawPos
     let a = first ? page : fixedPage, b = first ? fixedPage : page
     let from = first ? pos : fixed.handlePoint(start: true)
     let to = first ? fixed.handlePoint(start: false) : pos
+    let result: PDFSelection?
     if snap {
-      return pdf.readableSelection(PDFHighlightResolver.selection(in: doc, startPage: doc.index(for: a), startPoint: from,
+      let snapped = pdf.readableSelection(PDFHighlightResolver.selection(in: doc, startPage: doc.index(for: a), startPoint: from,
                                             endPage: doc.index(for: b), endPoint: to))
+      result = snapped.flatMap {
+        first ? $0 : (pdf.readableSelection(PDFHighlightResolver.includingTrailingSentencePunctuation($0)) ?? $0)
+      }
+    } else {
+      result = pdf.readableSelection(doc.selection(from: a, at: from, to: b, at: to))
     }
-    return pdf.readableSelection(doc.selection(from: a, at: from, to: b, at: to))
+    if let result, let text = result.string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      lastDragSelection = result
+      return result
+    }
+    return lastDragSelection
   }
 
   private func finish() {
@@ -421,6 +435,7 @@ struct HighlightResize {
     if moving != nil { selectionBar?.setAdjustingSelection(false) }
     moving = nil
     lastPoint = nil
+    lastDragSelection = nil
     preview.path = nil
     setNeedsLayout()
   }

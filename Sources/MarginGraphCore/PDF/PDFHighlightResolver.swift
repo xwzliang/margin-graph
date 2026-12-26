@@ -264,6 +264,76 @@ public enum PDFHighlightResolver {
         return point
     }
 
+    /// Clamps `point` (in PDF page coordinates) onto the nearest readable line rect
+    /// in `lines`. Points in the blank bottom margin below the last line snap cleanly
+    /// onto that line so PDFKit's `selection(from:to:)` never collapses to `nil`.
+    public static func clampPoint(
+        _ point: CGPoint,
+        toLineBounds lines: [CGRect],
+        bottomMarginSnapToEnd: Bool = true
+    ) -> CGPoint {
+        guard !lines.isEmpty else { return point }
+        guard let bottomLine = lines.min(by: {
+            $0.minY == $1.minY ? $0.maxX > $1.maxX : $0.minY < $1.minY
+        }),
+        let topLine = lines.max(by: {
+            $0.maxY == $1.maxY ? $0.minX < $1.minX : $0.maxY < $1.maxY
+        }) else {
+            return point
+        }
+
+        // Below all readable text (bottom blank margin): clamp onto the last line.
+        // If dragged far below the last line (> 1.5x line height) or past its right edge,
+        // place the endpoint slightly past `maxX` so PDFKit includes any narrow trailing
+        // punctuation glyph (`.`, `!`, `?`, `)`, quotes) rather than stopping at its midpoint.
+        if point.y < bottomLine.minY {
+            let inset = min(0.5, bottomLine.width * 0.25)
+            let distanceBelow = bottomLine.minY - point.y
+            let snapToEnd = bottomMarginSnapToEnd && distanceBelow > max(18.0, bottomLine.height * 1.5)
+            let clampedX: CGFloat
+            if snapToEnd || point.x >= bottomLine.maxX {
+                clampedX = bottomLine.maxX + 1.0
+            } else {
+                clampedX = max(point.x, bottomLine.minX + inset)
+            }
+            return CGPoint(x: clampedX, y: bottomLine.midY)
+        }
+
+        // Above all readable text (top blank margin): clamp onto the first line.
+        if point.y > topLine.maxY {
+            let inset = min(0.5, topLine.width * 0.25)
+            let clampedX = min(max(point.x, topLine.minX + inset), topLine.maxX - inset)
+            return CGPoint(x: clampedX, y: topLine.midY)
+        }
+
+        // Prefer lines whose vertical band contains `point.y` (choosing closest horizontally
+        // in multi-column layouts). Otherwise pick the vertically nearest line.
+        let bandCandidates = lines.filter { point.y >= $0.minY - 4.0 && point.y <= $0.maxY + 4.0 }
+        let target: CGRect
+        if !bandCandidates.isEmpty {
+            target = bandCandidates.min(by: { a, b in
+                let dxA = point.x < a.minX ? a.minX - point.x : (point.x > a.maxX ? point.x - a.maxX : 0)
+                let dxB = point.x < b.minX ? b.minX - point.x : (point.x > b.maxX ? point.x - b.maxX : 0)
+                return dxA == dxB ? abs(a.midY - point.y) < abs(b.midY - point.y) : dxA < dxB
+            })!
+        } else {
+            target = lines.min(by: { a, b in
+                let dyA = abs(a.midY - point.y)
+                let dyB = abs(b.midY - point.y)
+                return dyA == dyB ? abs(a.midX - point.x) < abs(b.midX - point.x) : dyA < dyB
+            })!
+        }
+
+        let inset = min(0.5, target.width * 0.25)
+        let clampedX: CGFloat
+        if point.x >= target.maxX {
+            clampedX = target.maxX + 1.0
+        } else {
+            clampedX = max(point.x, target.minX + inset)
+        }
+        return CGPoint(x: clampedX, y: target.midY)
+    }
+
     private static let trailingBoundaryPunctuation: Set<Character> = [
         ".", ",", ";", ":", "!", "?",
         "。", "，", "；", "：", "！", "？", "、",

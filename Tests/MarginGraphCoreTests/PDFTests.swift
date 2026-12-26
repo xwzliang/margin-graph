@@ -3045,5 +3045,67 @@ final class PDFTests: XCTestCase {
         let manager = try PDFDocumentManager(url: pdfURL, knownPlainPDF: true)
         XCTAssertEqual(manager.title, "The Art of Character - David Corbett (2013) (alt 1)")
     }
+
+    func testClampPointHandlesBottomAndTopBlankMarginsAndMultiColumn() {
+        let topLine = CGRect(x: 72, y: 700, width: 400, height: 14)
+        let leftCol = CGRect(x: 72, y: 400, width: 180, height: 14)
+        let rightCol = CGRect(x: 312, y: 400, width: 180, height: 14)
+        let bottomLine = CGRect(x: 72, y: 120, width: 320, height: 14)
+        let lines = [topLine, leftCol, rightCol, bottomLine]
+
+        // Just below the last line: clamp y onto last line while preserving x within bounds.
+        let nearBottom = PDFHighlightResolver.clampPoint(CGPoint(x: 200, y: 112), toLineBounds: lines)
+        XCTAssertEqual(nearBottom.x, 200, accuracy: 0.01)
+        XCTAssertEqual(nearBottom.y, bottomLine.midY, accuracy: 0.01)
+
+        // Deep in the bottom blank margin (> 1.5x line height below): snap slightly past maxX to capture trailing punctuation.
+        let deepBottom = PDFHighlightResolver.clampPoint(CGPoint(x: 100, y: 20), toLineBounds: lines)
+        XCTAssertEqual(deepBottom.x, bottomLine.maxX + 1.0, accuracy: 0.01)
+        XCTAssertEqual(deepBottom.y, bottomLine.midY, accuracy: 0.01)
+
+        // Past the right edge of the last line: place slightly past maxX to capture trailing punctuation.
+        let rightOfLast = PDFHighlightResolver.clampPoint(CGPoint(x: 500, y: 125), toLineBounds: lines)
+        XCTAssertEqual(rightOfLast.x, bottomLine.maxX + 1.0, accuracy: 0.01)
+        XCTAssertEqual(rightOfLast.y, bottomLine.midY, accuracy: 0.01)
+
+        // Above the first line (top blank margin): clamp onto top line.
+        let aboveTop = PDFHighlightResolver.clampPoint(CGPoint(x: 10, y: 780), toLineBounds: lines)
+        XCTAssertEqual(aboveTop.x, topLine.minX + 0.5, accuracy: 0.01)
+        XCTAssertEqual(aboveTop.y, topLine.midY, accuracy: 0.01)
+
+        // Same vertical band with two columns: pick horizontally closer column.
+        let rightTarget = PDFHighlightResolver.clampPoint(CGPoint(x: 350, y: 407), toLineBounds: lines)
+        XCTAssertEqual(rightTarget.x, 350, accuracy: 0.01)
+        XCTAssertEqual(rightTarget.y, rightCol.midY, accuracy: 0.01)
+
+        let leftTarget = PDFHighlightResolver.clampPoint(CGPoint(x: 150, y: 407), toLineBounds: lines)
+        XCTAssertEqual(leftTarget.x, 150, accuracy: 0.01)
+        XCTAssertEqual(leftTarget.y, leftCol.midY, accuracy: 0.01)
+    }
+
+    func testTrailingPunctuationAtEndOfLastLineCapturedWhenClamped() throws {
+        var box = CGRect(x: 0, y: 0, width: 420, height: 240)
+        let data = NSMutableData()
+        let consumer = try XCTUnwrap(CGDataConsumer(data: data as CFMutableData))
+        let ctx = try XCTUnwrap(CGContext(consumer: consumer, mediaBox: &box, nil))
+        ctx.beginPDFPage(nil)
+        let font = CTFontCreateWithName("Helvetica" as CFString, 12, nil)
+        let attr = NSAttributedString(string: "Ending with punctuation.", attributes: [.font: font])
+        let line = CTLineCreateWithAttributedString(attr)
+        ctx.textPosition = CGPoint(x: 40, y: 90)
+        CTLineDraw(line, ctx)
+        ctx.endPDFPage()
+        ctx.closePDF()
+
+        let doc = try XCTUnwrap(PDFDocument(data: data as Data))
+        let page = try XCTUnwrap(doc.page(at: 0))
+        let lineBounds = try XCTUnwrap(page.selection(for: page.bounds(for: .cropBox))).selectionsByLine().map { $0.bounds(for: page) }
+        XCTAssertEqual(lineBounds.count, 1)
+        let last = lineBounds[0]
+
+        let clampedEnd = PDFHighlightResolver.clampPoint(CGPoint(x: last.minX + 10, y: 12), toLineBounds: lineBounds)
+        let sel = try XCTUnwrap(doc.selection(from: page, at: CGPoint(x: last.minX + 2, y: last.midY), to: page, at: clampedEnd))
+        XCTAssertEqual(sel.string?.trimmingCharacters(in: .whitespacesAndNewlines), "Ending with punctuation.")
+    }
 }
 
