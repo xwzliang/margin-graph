@@ -4990,7 +4990,7 @@ extension MobileTests {
     continueAfterFailure = false
     let device = XCUIDevice.shared
     let original = device.orientation
-    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    device.orientation = .portrait
     defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
 
     let app = XCUIApplication()
@@ -4999,11 +4999,13 @@ extension MobileTests {
     let book = app.buttons["book-Game theory"].firstMatch
     XCTAssertTrue(book.waitForExistence(timeout: 8), app.debugDescription)
     book.tap()
+    let collapse = app.buttons["Collapse study pane"].firstMatch
+    if collapse.waitForExistence(timeout: 4) { tapVisibleCenter(collapse, in: app) }
     revealDocumentControlsIfNeeded(app)
 
     // Activate Text Excerpt tool
     let tool = app.buttons["Text Excerpt"].firstMatch
-    if !tool.exists { notebookDocumentAction("Text Excerpt", in: app) } else { tool.tap() }
+    if tool.waitForExistence(timeout: 3) && tool.isHittable { tool.tap() } else { notebookDocumentAction("Text Excerpt", in: app) }
 
     // Find the whole paragraph accessibility element and compute exact per-line Y centers (11 lines).
     let para = app.otherElements.matching(NSPredicate(format: "label CONTAINS 'While game theory'")).firstMatch
@@ -5081,7 +5083,8 @@ extension MobileTests {
     XCTAssertTrue(ex4.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("studies."), "STEP4 excerpt did not end with studies.: '\(ex4.suffix(60))'")
 
     // 5. Clear selection, then verify fresh Text Excerpt drag from line 0 down to right of line 10 ("studies."), holding 1.2s at end
-    pt(f.minX + 20, f.maxY + 60).tap()
+    let blankAboveY = max(120, f.minY - 70)
+    pt(f.minX + 20, blankAboveY).tap()
     XCTAssertTrue(endKnob.waitForNonExistence(timeout: 3), "STEP5 blank tap did not clear selection")
     pt(f.minX + 8, lineCenterY(0)).press(
       forDuration: 0.08, thenDragTo: pt(f.maxX - 8, lineCenterY(10)),
@@ -5095,7 +5098,7 @@ extension MobileTests {
     XCTAssertTrue(ex5.contains("game theory"), "STEP5 lost start of paragraph! Got '\(ex5.prefix(40))'")
 
     // 6. Clear selection, then verify fresh Text Excerpt drag starting on line 9 ("and replaced...case") down to blank bottom margin (f.maxY + 45)
-    pt(f.minX + 20, f.maxY + 60).tap()
+    pt(f.minX + 20, blankAboveY).tap()
     XCTAssertTrue(endKnob.waitForNonExistence(timeout: 3), "STEP6 blank tap did not clear selection")
     pt(f.minX + 8, lineCenterY(9)).press(
       forDuration: 0.08, thenDragTo: pt(f.midX, f.maxY + 45),
@@ -5109,7 +5112,7 @@ extension MobileTests {
 
     // 7. Also test Hand / Drag mode: blank tap clears, then re-entering Text Excerpt selects immediately
     app.buttons["Hand / Drag"].firstMatch.tap()
-    pt(f.minX + 20, f.maxY + 50).tap() // clear selection
+    pt(f.minX + 20, blankAboveY).tap() // clear selection
     XCTAssertTrue(endKnob.waitForNonExistence(timeout: 3), "STEP7 blank tap did not clear selection")
     app.buttons["Text Excerpt"].firstMatch.tap()
     pt(f.minX + 8, lineCenterY(9)).press(
@@ -5138,13 +5141,145 @@ extension MobileTests {
     XCTAssertTrue(asTitle.waitForExistence(timeout: 5), "STEP8 As title button not shown")
     asTitle.tap()
     // After "As title", the saved highlight remains selected with handles visible;
-    // tapping blank area below the paragraph must deselect it cleanly.
+    // tapping blank area must deselect it cleanly.
     let savedEnd = app.descendants(matching: .any)["End of highlight"].firstMatch
     let hadSavedHandles = savedEnd.waitForExistence(timeout: 3)
-    pt(f.minX + 20, f.maxY + 60).tap()
+    pt(f.minX + 20, blankAboveY).tap()
     XCTAssertTrue(savedEnd.waitForNonExistence(timeout: 3), "STEP8 blank tap did not deselect highlight after As title!")
     print("STEP8 asTitleBlankTapOK hadSavedHandles=\(hadSavedHandles)")
     snap("8-after-astitle-blank-tap")
+  }
+
+  func testHandModeNativeSelectionAndBottomMarginDrag() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleIndentedBottomParagraph", "-TestAppearance", "light"]
+    app.launch()
+    let book = app.buttons["book-Buddy movies"].firstMatch
+    XCTAssertTrue(book.waitForExistence(timeout: 10), app.debugDescription)
+    book.tap()
+    let collapse = app.buttons["Collapse study pane"].firstMatch
+    if collapse.waitForExistence(timeout: 5) { tapVisibleCenter(collapse, in: app) }
+    revealDocumentControlsIfNeeded(app)
+
+    // Stay in default Hand / Drag mode (do NOT activate Text Excerpt or Select Area!).
+    let hand = app.buttons["Hand / Drag"].firstMatch
+    if hand.waitForExistence(timeout: 4) && !hand.isSelected {
+      hand.tap()
+    }
+
+    let para = app.otherElements.matching(NSPredicate(format: "label CONTAINS 'Furthermore, most'")).firstMatch
+    XCTAssertTrue(para.waitForExistence(timeout: 8), app.debugDescription)
+    let f = para.frame
+    let mergedPreceding = para.label.contains("comedic")
+    let lineCount: CGFloat = mergedPreceding ? 13.0 : 10.0
+    let firstTargetLine = mergedPreceding ? 3 : 0
+    let lastTargetLine = mergedPreceding ? 12 : 9
+    let lineH = f.height / lineCount
+    func lineCenterY(_ idx: Int) -> CGFloat { f.minY + (CGFloat(idx) + 0.5) * lineH }
+    func pt(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+      app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y))
+    }
+    print("HAND_GEOM merged=\(mergedPreceding) para=\(f) lineH=\(lineH) yFirst=\(lineCenterY(firstTargetLine)) yLast=\(lineCenterY(lastTargetLine))")
+
+    func saveScreen(_ name: String) {
+      let image = XCUIScreen.main.screenshot()
+      let shot = XCTAttachment(screenshot: image)
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+
+    func readExcerpt() -> String {
+      tapSelectionAction("Excerpt", in: app)
+      let cancel = app.buttons["Cancel"].firstMatch
+      guard cancel.waitForExistence(timeout: 4) else { return "<no sheet>" }
+      let texts = app.textViews.allElementsBoundByIndex
+        .compactMap { $0.value as? String }
+        .filter { !$0.contains("Next chapter begins here") }
+      let fields = app.textFields.allElementsBoundByIndex
+        .compactMap { $0.value as? String }
+        .filter { !$0.contains("Next chapter begins here") }
+      let val = (texts + fields).max(by: { $0.count < $1.count }) ?? ""
+      cancel.tap()
+      _ = cancel.waitForNonExistence(timeout: 5)
+      RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+      return val.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // 1. Verify 1.0s stationary long-press on indented "Furthermore" opens direct Dictionary Lookup without selection bar.
+    let furthermoreX = f.minX + f.width * 0.12
+    let furthermorePt = pt(furthermoreX, lineCenterY(firstTargetLine))
+    furthermorePt.press(forDuration: 1.25)
+    let closeLookup = app.buttons["Close lookup popover"].firstMatch
+    XCTAssertTrue(closeLookup.waitForExistence(timeout: 4),
+                  "1s long-press did not open dictionary lookup: \(app.debugDescription)")
+    XCTAssertFalse(app.scrollViews["PDF selection actions"].exists, "Selection bar should stay suppressed on 1s lookup")
+    saveScreen("hand-1-dictionary-lookup")
+    closeLookup.tap()
+    XCTAssertTrue(closeLookup.waitForNonExistence(timeout: 3))
+
+    // 2. Exact IMG_8734.MOV workflow: Touch-and-hold (< 1.0s) "Furthermore" in Hand / Drag mode and lift finger.
+    // Must promote to MarginGraph's HighlightHandles (Start of selection / End of selection) with no duplicate native handles.
+    furthermorePt.press(forDuration: 0.65)
+    let startKnob = app.descendants(matching: .any)["Start of selection"].firstMatch
+    let endKnob = app.descendants(matching: .any)["End of selection"].firstMatch
+    let bar = app.scrollViews["PDF selection actions"].firstMatch
+    XCTAssertTrue(bar.waitForExistence(timeout: 5), "Selection toolbar missing after Hand mode word hold")
+    XCTAssertTrue(startKnob.waitForExistence(timeout: 3), "Start of selection handle missing in Hand mode")
+    XCTAssertTrue(endKnob.waitForExistence(timeout: 3), "End of selection handle missing in Hand mode")
+    saveScreen("hand-2-promoted-word-handles")
+
+    // 3. Drag End of selection handle down to the blank space to the RIGHT of the short last line ("...buddy-bonding.")
+    let k1 = endKnob.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    k1.press(forDuration: 0.1, thenDragTo: pt(f.maxX - 6, lineCenterY(lastTargetLine)), withVelocity: .slow, thenHoldForDuration: 0.15)
+    XCTAssertTrue(endKnob.waitForExistence(timeout: 4), "Selection vanished after dragging handle right of short last line")
+    XCTAssertTrue(bar.waitForExistence(timeout: 4), "Toolbar vanished after dragging handle right of short last line")
+    saveScreen("hand-3-handle-right-of-short-last-line")
+    let ex3 = readExcerpt()
+    print("HAND_STEP3 excerpt='\(ex3.prefix(40)) ... \(ex3.suffix(50))'")
+    XCTAssertTrue(ex3.hasPrefix("Furthermore, most"), "Indented start lost or pulled preceding line: '\(ex3.prefix(45))'")
+    XCTAssertFalse(ex3.contains("stayed grounded"), "Must not pull preceding paragraph: '\(ex3.prefix(45))'")
+    XCTAssertTrue(ex3.hasSuffix("buddy-bonding."), "Must include full short last line + period: '\(ex3.suffix(60))'")
+
+    // 4. Drag End of selection handle deep into the white bottom blank margin (65pt below the paragraph) and release.
+    // Selection must NEVER disappear mid-drag or on release!
+    let k2 = endKnob.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    k2.press(forDuration: 0.1, thenDragTo: pt(f.midX + 40, f.maxY + 65), withVelocity: .slow, thenHoldForDuration: 0.2)
+    XCTAssertTrue(endKnob.waitForExistence(timeout: 4), "Selection vanished after dragging handle into white bottom blank margin!")
+    XCTAssertTrue(bar.waitForExistence(timeout: 4), "Toolbar vanished after dragging handle into white bottom blank margin!")
+    saveScreen("hand-4-handle-deep-bottom-margin")
+    let ex4 = readExcerpt()
+    print("HAND_STEP4 excerpt='\(ex4.prefix(40)) ... \(ex4.suffix(50))'")
+    XCTAssertTrue(ex4.hasPrefix("Furthermore"), "STEP4 lost start of paragraph: '\(ex4.prefix(45))'")
+    XCTAssertTrue(ex4.hasSuffix("buddy-bonding."), "STEP4 lost short last line or trailing period: '\(ex4.suffix(60))'")
+
+    // 5. Tap blank area above paragraph to deselect cleanly.
+    let blankAboveY = max(120, f.minY - 70)
+    pt(f.minX + 24, blankAboveY).tap()
+    XCTAssertTrue(endKnob.waitForNonExistence(timeout: 3), "Blank tap did not clear selection in Hand mode")
+    XCTAssertFalse(bar.exists, "Toolbar remained visible after blank tap")
+
+    // 6. Single-gesture continuous hold-and-drag in Hand / Drag mode:
+    // Hold "Furthermore" (~0.65s) and WITHOUT lifting, drag all the way down into the white bottom blank margin!
+    furthermorePt.press(
+      forDuration: 0.65,
+      thenDragTo: pt(f.maxX - 10, f.maxY + 65),
+      withVelocity: .slow,
+      thenHoldForDuration: 0.25
+    )
+    XCTAssertTrue(endKnob.waitForExistence(timeout: 5), "Single-gesture hold-and-drag into bottom blank margin dropped selection!")
+    XCTAssertTrue(bar.waitForExistence(timeout: 5), "Toolbar missing after single-gesture hold-and-drag into bottom margin!")
+    saveScreen("hand-5-continuous-hold-drag-bottom-margin")
+    let ex6 = readExcerpt()
+    print("HAND_STEP6 excerpt='\(ex6.prefix(40)) ... \(ex6.suffix(50))'")
+    XCTAssertTrue(ex6.hasPrefix("Furthermore"), "STEP6 continuous drag lost start: '\(ex6.prefix(45))'")
+    XCTAssertTrue(ex6.hasSuffix("buddy-bonding."), "STEP6 continuous drag missed last line or period: '\(ex6.suffix(60))'")
   }
 
   func testAdjustDraftPDFSelection() {

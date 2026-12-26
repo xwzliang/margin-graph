@@ -5049,6 +5049,19 @@ extension StudyTests {
     bar.setDragSelection(sel)
     XCTAssertFalse(bar.isSuppressedForTesting)
     XCTAssertTrue(bar.isVisible)
+
+    // Dragging into the next page's blank top margin (above its first readable text line)
+    // stays anchored on page 0 rather than prematurely jumping onto page 1.
+    if pdf.pageCount >= 2, let secondPage = pdf.page(at: 1) {
+      let secondLines = view.readableLineBounds(on: secondPage)
+      if let topSecondLine = secondLines.max(by: { $0.maxY < $1.maxY }) {
+        let topSecondInView = view.convert(topSecondLine, from: secondPage)
+        let pointInTopBlankMargin = CGPoint(x: topSecondInView.midX, y: topSecondInView.minY - 6)
+        XCTAssertTrue(view.selectionTargetPage(for: pointInTopBlankMargin, startingOn: page) === page)
+        let pointOnSecondText = CGPoint(x: topSecondInView.midX, y: topSecondInView.midY)
+        XCTAssertTrue(view.selectionTargetPage(for: pointOnSecondText, startingOn: page) === secondPage)
+      }
+    }
   }
 
   func testPDFSelectionEditUndoPreservesOtherFields() throws {

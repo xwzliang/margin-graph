@@ -278,16 +278,18 @@ struct HighlightResize {
   // target can be shifted inward when the knob is near a pane edge.
   func knobGeometry(first: Bool) -> (center: CGPoint, height: CGFloat, width: CGFloat, radius: CGFloat)? {
     guard document === pdf.document, let line = first ? target?.lines.first : target?.lines.last,
-          var point = anchor(line, first: first) else { return nil }
-    if moving === (first ? start : end) {
-      let y = (engagedVertical || abs(finger.y - startFinger.y) >= 4.0)
-        ? finger.y - verticalDotGrabOffset
-        : startBase.y
-      point = CGPoint(x: finger.x - offset.x, y: y)
-    }
+          let base = anchor(line, first: first) else { return nil }
     let dimensions = PDFHighlightResolver.handleDimensions(for: line.height)
     let height = dimensions.stemHeight * pdf.scaleFactor
-    point.y += (first ? -1 : 1) * height / 2
+    let point: CGPoint
+    if moving === (first ? start : end) {
+      let dotY = (engagedVertical || abs(finger.y - startFinger.y) >= 4.0)
+        ? finger.y - verticalDotGrabOffset
+        : startBase.y + (first ? -1 : 1) * height / 2
+      point = CGPoint(x: finger.x - offset.x, y: dotY)
+    } else {
+      point = CGPoint(x: base.x, y: base.y + (first ? -1 : 1) * height / 2)
+    }
     return (point, height, dimensions.stemWidth, dimensions.knobRadius)
   }
 

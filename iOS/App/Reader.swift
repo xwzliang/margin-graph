@@ -464,13 +464,15 @@ private struct ReaderPDFPaperSurface: UIViewRepresentable {
       guard sender.state == .began,
             let pdf = sender.view as? NotebookPDFView,
             let document = pdf.document else { return }
-      // Never abort an active multi-word/paragraph selection to open single-word lookup.
+      // Never abort an active multi-word/paragraph selection or handle drag to open single-word lookup.
       if let active = pdf.readableSelection(pdf.currentSelection),
          let activeText = active.string?.trimmingCharacters(in: .whitespacesAndNewlines),
          activeText.contains(where: { $0.isWhitespace }) {
         return
       }
-      if !pdf.draggedLines.isEmpty { return }
+      if (pdf.superview as? ReaderPDFHost)?.selectionBar.shouldBlockLongPressLookup == true {
+        return
+      }
       let point = sender.location(in: pdf)
       guard let page = pdf.page(for: point, nearest: false) else { return }
       let pagePoint = pdf.convert(point, to: page)
@@ -689,6 +691,7 @@ struct PDFNoteHit {
 @MainActor final class NotebookPDFView: PDFView {
   // A pane swap can replace the host while this PDF and its selection survive.
   var draggedLines: [HighlightRect] = []
+  private(set) var isProgrammaticClearInProgress = false
   let pageNumbers = PDFPageNumberFilter()
   var hidesPageNumbers = false
   private weak var cachedLineBoundsDocument: PDFDocument?
@@ -734,20 +737,21 @@ struct PDFNoteHit {
   /// page's first readable text line.
   func selectionTargetPage(for point: CGPoint, startingOn anchorPage: PDFPage) -> PDFPage? {
     guard let document, anchorPage.document === document else { return page(for: point, nearest: true) }
-    if let direct = page(for: point, nearest: false) { return direct }
-    guard let nearest = page(for: point, nearest: true) else { return anchorPage }
-    guard nearest !== anchorPage else { return anchorPage }
+    guard let candidate = page(for: point, nearest: false) ?? page(for: point, nearest: true) else {
+      return anchorPage
+    }
+    guard candidate !== anchorPage else { return anchorPage }
     let anchorIdx = document.index(for: anchorPage)
-    let nearestIdx = document.index(for: nearest)
-    let lines = readableLineBounds(on: nearest)
-    if nearestIdx > anchorIdx, let firstLine = lines.max(by: { $0.maxY < $1.maxY }) {
-      let topTextRect = convert(firstLine, from: nearest)
+    let candidateIdx = document.index(for: candidate)
+    let lines = readableLineBounds(on: candidate)
+    if candidateIdx > anchorIdx, let firstLine = lines.max(by: { $0.maxY < $1.maxY }) {
+      let topTextRect = convert(firstLine, from: candidate)
       if point.y < topTextRect.minY { return anchorPage }
-    } else if nearestIdx < anchorIdx, let lastLine = lines.min(by: { $0.minY < $1.minY }) {
-      let bottomTextRect = convert(lastLine, from: nearest)
+    } else if candidateIdx < anchorIdx, let lastLine = lines.min(by: { $0.minY < $1.minY }) {
+      let bottomTextRect = convert(lastLine, from: candidate)
       if point.y > bottomTextRect.maxY { return anchorPage }
     }
-    return nearest
+    return candidate
   }
   var pendingReadingOffset: PDFDestination?
   fileprivate var didRestorePage: ((Int) -> Void)?
@@ -868,27 +872,33 @@ struct PDFNoteHit {
   override func clearSelection() {
     let hadDragged = !draggedLines.isEmpty
     draggedLines = []
+    isProgrammaticClearInProgress = true
     super.clearSelection()
+    setNativeSelectionDisplayActive(true)
     if hadDragged && currentSelection == nil {
       NotificationCenter.default.post(name: .PDFViewSelectionChanged, object: self)
     }
+    isProgrammaticClearInProgress = false
   }
 
   func clearSelectionImmediately() {
     let hadDragged = !draggedLines.isEmpty
     draggedLines = []
+    isProgrammaticClearInProgress = true
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     UIView.performWithoutAnimation {
       setCurrentSelection(nil, animate: false)
     }
     CATransaction.commit()
+    setNativeSelectionDisplayActive(true)
     if hadDragged && currentSelection == nil {
       NotificationCenter.default.post(name: .PDFViewSelectionChanged, object: self)
     }
+    isProgrammaticClearInProgress = false
   }
 
-  func cancelActiveSelectionGestures(except excluded: UIGestureRecognizer) {
+  func cancelActiveSelectionGestures(except excluded: UIGestureRecognizer? = nil) {
     func cancel(in view: UIView) {
       for recognizer in view.gestureRecognizers ?? [] {
         guard recognizer !== excluded,
@@ -901,6 +911,25 @@ struct PDFNoteHit {
       for subview in view.subviews { cancel(in: subview) }
     }
     cancel(in: self)
+  }
+
+  /// Toggles PDFKit's internal `UITextSelectionDisplayInteraction` so promoted
+  /// draft selections render exclusively through `PDFSelectionBar` + `HighlightHandles`
+  /// without duplicate native lollipop grabbers or double-tinted selection rects.
+  func setNativeSelectionDisplayActive(_ active: Bool) {
+    func visit(_ view: UIView) {
+      for interaction in view.interactions {
+        if let display = interaction as? UITextSelectionDisplayInteraction,
+           display.isActivated != active {
+          display.isActivated = active
+        }
+        if !active, let editMenu = interaction as? UIEditMenuInteraction {
+          editMenu.dismissMenu()
+        }
+      }
+      for child in view.subviews { visit(child) }
+    }
+    visit(self)
   }
 
   func updatePageSeparators() {

@@ -107,14 +107,25 @@ struct PDFNoteMenu: View {
 /// interfering with or being prevented by PDFKit / UIKit selection gestures.
 private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecognizerDelegate {
   private var activeTouches = NSHashTable<UITouch>.weakObjects()
+  private weak var primaryTouch: UITouch?
+  private(set) var lastTouchTimestamp: TimeInterval = 0
+
   private func pruneStaleTouches() {
     for touch in activeTouches.allObjects where touch.phase == .ended || touch.phase == .cancelled {
       activeTouches.remove(touch)
+    }
+    if let primary = primaryTouch, primary.phase == .ended || primary.phase == .cancelled {
+      primaryTouch = activeTouches.anyObject
     }
   }
   var hasActiveTouches: Bool {
     pruneStaleTouches()
     return activeTouches.anyObject != nil
+  }
+  func location(in view: UIView) -> CGPoint? {
+    pruneStaleTouches()
+    guard let touch = primaryTouch ?? activeTouches.anyObject else { return nil }
+    return touch.location(in: view)
   }
   var shouldIgnoreTouch: ((UITouch) -> Bool)?
   var onTouchesBegan: (() -> Void)?
@@ -135,12 +146,17 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   override func reset() {
     super.reset()
     activeTouches.removeAllObjects()
+    primaryTouch = nil
   }
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
     pruneStaleTouches()
     let hasFreshBegin = touches.contains { $0.phase == .began }
     for touch in touches { activeTouches.add(touch) }
+    if primaryTouch == nil {
+      primaryTouch = touches.first(where: { $0.phase == .began }) ?? touches.first
+    }
+    lastTouchTimestamp = ProcessInfo.processInfo.systemUptime
     super.touchesBegan(touches, with: event)
     if hasFreshBegin { onTouchesBegan?() }
   }
@@ -148,13 +164,20 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
     pruneStaleTouches()
     for touch in touches { activeTouches.add(touch) }
+    if primaryTouch == nil { primaryTouch = activeTouches.anyObject }
+    lastTouchTimestamp = ProcessInfo.processInfo.systemUptime
     super.touchesMoved(touches, with: event)
     onTouchesMoved?()
   }
 
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-    for touch in touches { activeTouches.remove(touch) }
+    for touch in touches {
+      activeTouches.remove(touch)
+      if primaryTouch === touch { primaryTouch = nil }
+    }
     pruneStaleTouches()
+    if primaryTouch == nil { primaryTouch = activeTouches.anyObject }
+    lastTouchTimestamp = ProcessInfo.processInfo.systemUptime
     super.touchesEnded(touches, with: event)
     if !hasActiveTouches {
       onTouchesEnded?()
@@ -162,8 +185,13 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   }
 
   override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-    for touch in touches { activeTouches.remove(touch) }
+    for touch in touches {
+      activeTouches.remove(touch)
+      if primaryTouch === touch { primaryTouch = nil }
+    }
     pruneStaleTouches()
+    if primaryTouch == nil { primaryTouch = activeTouches.anyObject }
+    lastTouchTimestamp = ProcessInfo.processInfo.systemUptime
     super.touchesCancelled(touches, with: event)
     if !hasActiveTouches {
       onTouchesEnded?()
@@ -230,6 +258,16 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   private let handles: HighlightHandles
   private var passage: HighlightPassage?
   private var draggedLines: [HighlightRect] { (pdf as? NotebookPDFView)?.draggedLines ?? [] }
+  private struct NativeSelectionSession {
+    let anchorPage: PDFPage
+    let startAnchor: CGPoint
+    let endAnchor: CGPoint
+    var lastValidSelection: PDFSelection
+    var rescuedSelection: PDFSelection?
+    var previewLines: [HighlightRect] = []
+  }
+  private var nativeSession: NativeSelectionSession?
+  private var protectedPromotedSelection: (selection: PDFSelection, until: TimeInterval)?
   private let touchObserver = SelectionTouchObserver()
   private weak var observedWindow: UIWindow?
   private var isAdjustingSelection = false
@@ -240,6 +278,15 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   private var lastSelectionChangeTime: TimeInterval = 0
   private var lastMenuDismissTime: TimeInterval = 0
   private var settleTask: Task<Void, Never>?
+
+  var shouldBlockLongPressLookup: Bool {
+    if handleAdjusting { return true }
+    if let text = nativeSession?.lastValidSelection.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+       text.contains(where: { $0.isWhitespace }) {
+      return true
+    }
+    return false
+  }
 
   // Ask before PDFKit resizes. A selected card may be several pages away
   // after manual scrolling, so only preserve a passage actually in view.
@@ -261,12 +308,14 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
     guard !lines.isEmpty else { return }
     settleTask?.cancel()
     settleTask = nil
+    nativeSession = nil
     isAdjustingSelection = false
     suppressToolbarForCurrentTouch = false
     reader.draggedLines = lines
     isSettingDragSelection = true
     reader.setCurrentSelection(selection, animate: false)
     isSettingDragSelection = false
+    reader.setNativeSelectionDisplayActive(false)
     refreshSelection(force: false)
     layoutIfNeeded()
   }
@@ -316,10 +365,16 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       if !self.strip.isHidden && self.strip.bounds.contains(touch.location(in: self.strip)) {
         return true
       }
+      if self.handles.hitTest(touch.location(in: self.handles), with: nil) != nil {
+        return true
+      }
       return !self.pdf.bounds.contains(touch.location(in: self.pdf))
     }
     touchObserver.onTouchesBegan = { [weak self] in
-      self?.suppressToolbarForCurrentTouch = false
+      guard let self else { return }
+      self.suppressToolbarForCurrentTouch = false
+      self.nativeSession = nil
+      self.protectedPromotedSelection = nil
     }
     touchObserver.onTouchesMoved = { [weak self] in
       self?.handleTouchesMoved()
@@ -357,6 +412,8 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
     if window == nil {
       settleTask?.cancel()
       settleTask = nil
+      nativeSession = nil
+      protectedPromotedSelection = nil
       isAdjustingSelection = false
       suppressToolbarForCurrentTouch = false
       reportToolbarFrame(nil)
@@ -368,6 +425,8 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
 
   func suppressCurrentTouch() {
     suppressToolbarForCurrentTouch = true
+    nativeSession = nil
+    protectedPromotedSelection = nil
     dismissImmediately()
   }
 
@@ -378,6 +437,8 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   func dismissImmediately() {
     settleTask?.cancel()
     settleTask = nil
+    nativeSession = nil
+    protectedPromotedSelection = nil
     isAdjustingSelection = false
     strip.isHidden = true
     pill.isHidden = true
@@ -436,10 +497,165 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
     (pdf as? NotebookPDFView)?.dismissSystemEditMenu()
   }
 
+  private func isSelectionFindMatch(_ selection: PDFSelection) -> Bool {
+    guard let document = pdf.document,
+          let marker = pdf.highlightedSelections?.first,
+          marker.pages == selection.pages else { return false }
+    return selection.pages.allSatisfy { page in
+      page.document === document && marker.bounds(for: page) == selection.bounds(for: page)
+    }
+  }
+
+  private func hasNonEmptyText(_ selection: PDFSelection?) -> Bool {
+    guard let text = selection?.string else { return false }
+    return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
+  private func updateNativeDragRescue(currentSelection: PDFSelection?) {
+    guard perform != nil, !showingSaved, !handleAdjusting,
+          var session = nativeSession,
+          let reader = pdf as? NotebookPDFView,
+          let document = reader.document,
+          session.anchorPage.document === document else { return }
+
+    let currentValid = hasNonEmptyText(currentSelection) ? currentSelection : nil
+    guard let touchPoint = touchObserver.location(in: reader),
+          let targetPage = reader.selectionTargetPage(for: touchPoint, startingOn: session.anchorPage) else {
+      if currentValid == nil {
+        let fallback = session.rescuedSelection ?? session.lastValidSelection
+        session.rescuedSelection = fallback
+        session.previewLines = PDFHighlightResolver.lineRects(from: fallback, document: document)
+        nativeSession = session
+        reader.setNativeSelectionDisplayActive(false)
+        isHidden = false
+        setNeedsLayout()
+      }
+      return
+    }
+
+    let lines = reader.readableLineBounds(on: targetPage)
+    guard !lines.isEmpty,
+          let bottomLine = lines.min(by: { $0.minY < $1.minY }),
+          let topLine = lines.max(by: { $0.maxY < $1.maxY }) else {
+      if let currentValid {
+        session.lastValidSelection = currentValid
+        session.rescuedSelection = nil
+        session.previewLines = []
+        nativeSession = session
+      }
+      return
+    }
+
+    let rawPoint = reader.convert(touchPoint, to: targetPage)
+    let clamped = PDFHighlightResolver.clampPoint(rawPoint, toLineBounds: lines, bottomMarginSnapToEnd: true)
+    let targetLine = lines.min(by: { abs($0.midY - clamped.y) < abs($1.midY - clamped.y) }) ?? bottomLine
+
+    let needsRescue: Bool
+    if let currentValid {
+      if rawPoint.y < bottomLine.minY || rawPoint.y > topLine.maxY || rawPoint.x >= targetLine.maxX - 4.0 {
+        needsRescue = true
+      } else {
+        let selBounds = currentValid.bounds(for: targetPage)
+        needsRescue = selBounds.isNull || selBounds.isEmpty || selBounds.minY > targetLine.midY
+      }
+    } else {
+      needsRescue = true
+    }
+
+    if !needsRescue, let currentValid {
+      session.lastValidSelection = currentValid
+      session.rescuedSelection = nil
+      if !session.previewLines.isEmpty {
+        session.previewLines = []
+        tint.path = nil
+      }
+      nativeSession = session
+      reader.setNativeSelectionDisplayActive(true)
+      return
+    }
+
+    let anchorIdx = document.index(for: session.anchorPage)
+    let targetIdx = document.index(for: targetPage)
+    guard anchorIdx != NSNotFound, targetIdx != NSNotFound else { return }
+    let isForward: Bool
+    if targetIdx != anchorIdx {
+      isForward = targetIdx > anchorIdx
+    } else if abs(session.startAnchor.y - clamped.y) > 6 {
+      isForward = session.startAnchor.y > clamped.y
+    } else {
+      isForward = session.startAnchor.x <= clamped.x
+    }
+    let anchorPoint = isForward ? session.startAnchor : session.endAnchor
+    let rawRescued = reader.readableSelection(
+      PDFHighlightResolver.selection(
+        in: document,
+        startPage: isForward ? anchorIdx : targetIdx,
+        startPoint: isForward ? anchorPoint : clamped,
+        endPage: isForward ? targetIdx : anchorIdx,
+        endPoint: isForward ? clamped : anchorPoint
+      )
+    )
+    let rescued = rawRescued.flatMap { sel -> PDFSelection? in
+      guard hasNonEmptyText(sel) else { return nil }
+      return isForward
+        ? (reader.readableSelection(PDFHighlightResolver.includingTrailingSentencePunctuation(sel)) ?? sel)
+        : sel
+    } ?? currentValid ?? session.rescuedSelection ?? session.lastValidSelection
+
+    session.lastValidSelection = rescued
+    session.rescuedSelection = rescued
+    session.previewLines = PDFHighlightResolver.lineRects(from: rescued, document: document)
+    nativeSession = session
+    reader.setNativeSelectionDisplayActive(false)
+    isHidden = false
+    setNeedsLayout()
+  }
+
+  private func finalizeInteractiveSelection() {
+    isAdjustingSelection = false
+    let current = pdf.readableSelection(pdf.currentSelection)
+    let validCurrent = (hasNonEmptyText(current) && current.map { !isSelectionFindMatch($0) } == true) ? current : nil
+    if let session = nativeSession {
+      nativeSession = nil
+      let base = session.rescuedSelection ?? validCurrent ?? session.lastValidSelection
+      let promoted = pdf.readableSelection(PDFHighlightResolver.includingTrailingSentencePunctuation(base)) ?? base
+      protectedPromotedSelection = (promoted, ProcessInfo.processInfo.systemUptime + 0.2)
+      (pdf as? NotebookPDFView)?.cancelActiveSelectionGestures()
+      setDragSelection(promoted)
+      dismissSystemEditMenuIfNeeded(force: true)
+      return
+    }
+    if perform != nil, !showingSaved, draggedLines.isEmpty, let validCurrent {
+      let promoted = pdf.readableSelection(PDFHighlightResolver.includingTrailingSentencePunctuation(validCurrent)) ?? validCurrent
+      protectedPromotedSelection = (promoted, ProcessInfo.processInfo.systemUptime + 0.2)
+      (pdf as? NotebookPDFView)?.cancelActiveSelectionGestures()
+      setDragSelection(promoted)
+      dismissSystemEditMenuIfNeeded(force: true)
+      return
+    }
+    if !snapTrailingPunctuationIfNeeded() {
+      refreshSelection(force: false)
+    }
+    dismissSystemEditMenuIfNeeded(force: true)
+    setNeedsLayout()
+    layoutIfNeeded()
+  }
+
   private func handleTouchesMoved() {
-    guard !suppressToolbarForCurrentTouch,
-          !showingSaved, !selectionLines.isEmpty, !isAdjustingSelection,
+    guard !suppressToolbarForCurrentTouch, !showingSaved, !handleAdjusting,
           touchObserver.hasActiveTouches else { return }
+    if nativeSession != nil {
+      isAdjustingSelection = true
+      strip.isHidden = true
+      pill.isHidden = true
+      reportToolbarFrame(nil)
+      lastSelectionChangeTime = ProcessInfo.processInfo.systemUptime
+      updateNativeDragRescue(currentSelection: pdf.readableSelection(pdf.currentSelection))
+      dismissSystemEditMenuIfNeeded()
+      scheduleSelectionSettle()
+      return
+    }
+    guard !selectionLines.isEmpty, !isAdjustingSelection else { return }
     if hasActiveSelectionGesture() {
       isAdjustingSelection = true
       strip.isHidden = true
@@ -452,19 +668,10 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   private func handleTouchesEnded() {
     guard !suppressToolbarForCurrentTouch else { return }
     guard isAdjustingSelection, !handleAdjusting else { return }
-    if !hasActiveSelectionGesture() {
-      settleTask?.cancel()
-      settleTask = nil
-      isAdjustingSelection = false
-      if !snapTrailingPunctuationIfNeeded() {
-        refreshSelection(force: false)
-      }
-      dismissSystemEditMenuIfNeeded(force: true)
-      setNeedsLayout()
-      layoutIfNeeded()
-    } else {
-      scheduleSelectionSettle()
-    }
+    // Defer settling by one short tick so PDFDocumentView's internal
+    // UITextInteraction finishes its own touchesEnded update before we commit
+    // our clamped / promoted selection.
+    scheduleSelectionSettle()
   }
 
   @discardableResult
@@ -497,13 +704,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
         // Safety valve: never stay stuck waiting on a phantom recognizer after all fingers lift.
         let timedOutWithoutTouches = !self.handleAdjusting && !touchesActive && now - max(startedAt, self.lastSelectionChangeTime) >= 0.25
         if (!busy && quiet) || timedOutWithoutTouches {
-          self.isAdjustingSelection = false
-          if !self.snapTrailingPunctuationIfNeeded() {
-            self.refreshSelection(force: false)
-          }
-          self.dismissSystemEditMenuIfNeeded(force: true)
-          self.setNeedsLayout()
-          self.layoutIfNeeded()
+          self.finalizeInteractiveSelection()
           return
         }
       }
@@ -558,13 +759,23 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
 
   @objc private func selectionChanged() {
     if isSnappingTrailingPunctuation || isSettingDragSelection { return }
+    if (pdf as? NotebookPDFView)?.isProgrammaticClearInProgress == true {
+      nativeSession = nil
+      protectedPromotedSelection = nil
+      refreshSelection(force: false)
+      return
+    }
     if suppressToolbarForCurrentTouch {
       settleTask?.cancel()
       settleTask = nil
+      nativeSession = nil
+      protectedPromotedSelection = nil
       isAdjustingSelection = false
       strip.isHidden = true
       pill.isHidden = true
       isHidden = true
+      tint.path = nil
+      endpoints.path = nil
       reportToolbarFrame(nil)
       if !isClearingSuppressedSelection, let reader = pdf as? NotebookPDFView, reader.currentSelection != nil {
         isClearingSuppressedSelection = true
@@ -573,21 +784,78 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       }
       return
     }
+    let now = ProcessInfo.processInfo.systemUptime
+    let recentTouch = touchObserver.hasActiveTouches || (now - touchObserver.lastTouchTimestamp < 0.12)
     let activeGesture = touchObserver.hasActiveTouches || hasActiveSelectionGesture()
     if activeGesture {
       isAdjustingSelection = true
       strip.isHidden = true
       pill.isHidden = true
       reportToolbarFrame(nil)
-      lastSelectionChangeTime = ProcessInfo.processInfo.systemUptime
-      // Defer expensive line-rect extraction & footer filtering until the finger lifts,
-      // avoiding main-thread drag lag on iOS. Keep selection cleared cleanly if empty.
+      lastSelectionChangeTime = now
+      if !handleAdjusting, perform != nil, let document = pdf.document {
+        let current = pdf.readableSelection(pdf.currentSelection)
+        if let current, hasNonEmptyText(current), !isSelectionFindMatch(current) {
+          if !draggedLines.isEmpty {
+            (pdf as? NotebookPDFView)?.draggedLines = []
+            handles.update(nil)
+            tint.path = nil
+            endpoints.path = nil
+          }
+          if nativeSession == nil {
+            let lines = PDFHighlightResolver.lineRects(from: current, document: document)
+            if let first = lines.first, let last = lines.last, let anchorPage = document.page(at: first.page) {
+              nativeSession = NativeSelectionSession(
+                anchorPage: anchorPage,
+                startAnchor: first.handlePoint(start: true),
+                endAnchor: last.handlePoint(start: false),
+                lastValidSelection: current,
+                rescuedSelection: nil
+              )
+            }
+          }
+          updateNativeDragRescue(currentSelection: current)
+          dismissSystemEditMenuIfNeeded()
+          scheduleSelectionSettle()
+          return
+        } else if nativeSession != nil {
+          // Apple PDFKit cleared currentSelection mid-drag (e.g. finger entered
+          // the bottom blank margin or moved slightly past trailing punctuation).
+          // Keep the selection alive via clamped rescue instead of hiding it.
+          updateNativeDragRescue(currentSelection: nil)
+          dismissSystemEditMenuIfNeeded()
+          scheduleSelectionSettle()
+          return
+        }
+      }
       if pdf.currentSelection == nil && draggedLines.isEmpty {
         refreshSelection(force: false)
         return
       }
       dismissSystemEditMenuIfNeeded()
       scheduleSelectionSettle()
+      return
+    }
+    if nativeSession != nil, !handleAdjusting, perform != nil {
+      settleTask?.cancel()
+      settleTask = nil
+      finalizeInteractiveSelection()
+      return
+    }
+    if let protected = protectedPromotedSelection {
+      if now <= protected.until, !handleAdjusting, perform != nil {
+        setDragSelection(protected.selection)
+        dismissSystemEditMenuIfNeeded(force: true)
+        return
+      }
+      protectedPromotedSelection = nil
+    }
+    if recentTouch, !handleAdjusting, perform != nil, draggedLines.isEmpty,
+       let current = pdf.readableSelection(pdf.currentSelection),
+       hasNonEmptyText(current), !isSelectionFindMatch(current) {
+      let promoted = pdf.readableSelection(PDFHighlightResolver.includingTrailingSentencePunctuation(current)) ?? current
+      setDragSelection(promoted)
+      dismissSystemEditMenuIfNeeded(force: true)
       return
     }
     refreshSelection(force: false)
@@ -630,6 +898,8 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       settleTask?.cancel()
       settleTask = nil
       isAdjustingSelection = false
+      tint.path = nil
+      endpoints.path = nil
       isHidden = true
       reportToolbarFrame(nil)
       observations = []
@@ -718,7 +988,8 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    guard !isHidden, !pageBounds.isEmpty else { return }
+    let hasPreview = !(nativeSession?.previewLines.isEmpty ?? true)
+    guard !isHidden, !pageBounds.isEmpty || hasPreview else { return }
     if let scroll = pdf.documentView?.enclosingScroll, documentScroll !== scroll {
       documentScroll = scroll
       observations = [scroll.observe(\.contentOffset) { [weak self] _, _ in
@@ -728,7 +999,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       }]
     }
     drawPassage(showingSaved ? saved?.emphasis : nil)
-    if isAdjustingSelection || handleAdjusting {
+    if isAdjustingSelection || handleAdjusting || pageBounds.isEmpty {
       strip.isHidden = true
       pill.isHidden = true
       reportToolbarFrame(nil)
@@ -815,7 +1086,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
-    let lines = edit?.phraseLines ?? draggedLines
+    let lines = edit?.phraseLines ?? (!draggedLines.isEmpty ? draggedLines : (nativeSession?.previewLines ?? []))
     guard !lines.isEmpty, let document = pdf.document else {
       tint.path = nil
       endpoints.path = nil

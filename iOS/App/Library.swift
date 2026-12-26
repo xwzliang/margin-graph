@@ -663,6 +663,51 @@ struct MobileApp: App {
             try data.write(to: url, options: .atomic)
             load(url)
             return
+          } else if CommandLine.arguments.contains("-sampleIndentedBottomParagraph") {
+            let url = library.root.appending(path: "Buddy movies.pdf")
+            let bounds = CGRect(x: 0, y: 0, width: 612, height: 792)
+            let renderer = UIGraphicsPDFRenderer(bounds: bounds)
+            let preceding = [
+              "While women-centered stories were often dismissed by studios, audiences",
+              "responded enthusiastically whenever ensemble comedies stayed grounded and",
+              "comedic."
+            ]
+            let paragraphLines: [(indent: CGFloat, text: String)] = [
+              (80, "Furthermore, most \"buddy\" movies until Bridesmaids had been"),
+              (56, "built around male pairs, leaving female ensembles outside the"),
+              (56, "studio mainstream. By centering longtime friends navigating"),
+              (56, "rivalry, loyalty, embarrassment, and ordinary adulthood, the"),
+              (56, "film proved that raucous physical comedy and emotional honesty"),
+              (56, "could share the same frame without softening either element."),
+              (56, "Critics and audiences alike noted how its set pieces reshaped"),
+              (56, "genre expectations across contemporary studio screenwriting,"),
+              (56, "extending heartfelt comedic camaraderie and female ownership to"),
+              (56, "previously male-oriented raunchy buddy-bonding.")
+            ]
+            let font = UIFont(name: "TimesNewRomanPSMT", size: 16) ?? .systemFont(ofSize: 16)
+            let style = NSMutableParagraphStyle()
+            style.lineBreakMode = .byClipping
+            let attrs: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: style]
+            let data = renderer.pdfData { ctx in
+              ctx.beginPage()
+              let lineHeight: CGFloat = 19.5
+              let topY: CGFloat = 415
+              for (i, text) in preceding.enumerated() {
+                (text as NSString).draw(at: CGPoint(x: 56, y: topY + CGFloat(i) * lineHeight), withAttributes: attrs)
+              }
+              let paraStartY = topY + CGFloat(preceding.count) * lineHeight
+              for (i, line) in paragraphLines.enumerated() {
+                (line.text as NSString).draw(
+                  at: CGPoint(x: line.indent, y: paraStartY + CGFloat(i) * lineHeight),
+                  withAttributes: attrs
+                )
+              }
+              ctx.beginPage()
+              ("Next chapter begins here." as NSString).draw(at: CGPoint(x: 56, y: 72), withAttributes: attrs)
+            }
+            try data.write(to: url, options: .atomic)
+            load(url)
+            return
           } else if CommandLine.arguments.contains("-sampleMapText") {
             load(sample) { book in
               guard let topic = try fixture.allTopics().first else { return }
