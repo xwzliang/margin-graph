@@ -8,6 +8,7 @@ import UIKit
 /// Instant offline/system dictionary lookup card designed to live inside `InWindowPopoverContainer`.
 public struct DictionaryLookupPopoverView: View {
     @ObservedObject private var manager: DictionaryManager
+    @ObservedObject private var speaker: DictionarySpeaker
     @State private var queryText: String
     @State private var result: DictionaryLookupResult?
     @State private var copiedEntryID: String?
@@ -23,6 +24,7 @@ public struct DictionaryLookupPopoverView: View {
     public init(
         term: String,
         manager: DictionaryManager = .shared,
+        speaker: DictionarySpeaker = .shared,
         maxBodyHeight: CGFloat = 320,
         expanded: Bool = false,
         onOpenSettings: @escaping () -> Void,
@@ -31,6 +33,7 @@ public struct DictionaryLookupPopoverView: View {
         onSearchWeb: ((String) -> Void)? = nil
     ) {
         self._manager = ObservedObject(wrappedValue: manager)
+        self._speaker = ObservedObject(wrappedValue: speaker)
         self._queryText = State(initialValue: DictionaryTextNormalizer.normalize(term))
         self.maxBodyHeight = max(120, maxBodyHeight)
         self.expanded = expanded
@@ -56,6 +59,9 @@ public struct DictionaryLookupPopoverView: View {
         }
         .onChange(of: manager.useAppleDictionary) {
             runLookup(queryText)
+        }
+        .onDisappear {
+            speaker.stopIfPrefix("dict-popover:")
         }
     }
 
@@ -214,6 +220,22 @@ public struct DictionaryLookupPopoverView: View {
                     .padding(.vertical, expanded ? 2.5 : 2)
                     .background(Color.secondary.opacity(0.12), in: Capsule())
                     .fixedSize(horizontal: true, vertical: false)
+
+                let entrySpeakID = "dict-popover:\(entry.id)"
+                let isSpeaking = speaker.speakingID == entrySpeakID
+                Button {
+                    speaker.speak(entry.headword, id: entrySpeakID)
+                } label: {
+                    Image(systemName: isSpeaking ? "stop.circle.fill" : "speaker.wave.2")
+                        .font(.system(size: expanded ? 12.5 : 11))
+                        .foregroundStyle(isSpeaking ? Color.accentColor : Color.secondary)
+                        .frame(width: expanded ? 24 : 20, height: expanded ? 24 : 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(isSpeaking ? "Stop pronunciation" : "Pronounce word")
+                .accessibilityLabel(isSpeaking ? "Stop pronouncing \(entry.headword)" : "Pronounce \(entry.headword)")
+                .accessibilityIdentifier("dictionary-speak-\(entry.headword)")
 
                 Button {
                     copyToClipboard(entry.copyText)

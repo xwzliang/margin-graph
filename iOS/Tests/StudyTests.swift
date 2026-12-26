@@ -4908,9 +4908,9 @@ extension StudyTests {
     let accessible = measure(large: true)
     XCTAssertEqual(PDFPassageStyle.pillHeight, 40)
     XCTAssertEqual(normal.height, 44)
-    XCTAssertLessThanOrEqual(normal.width, 370)
+    XCTAssertLessThanOrEqual(normal.width, 430)
     XCTAssertGreaterThanOrEqual(accessible.height, 44)
-    XCTAssertGreaterThanOrEqual(accessible.width, 11 * 44)
+    XCTAssertGreaterThanOrEqual(accessible.width, 13 * 44)
   }
 
   @MainActor func testPassageGroupsFitNarrowPanesWithoutShrinkingActions() {
@@ -4924,7 +4924,7 @@ extension StudyTests {
         let size = view.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
         let padding = 2 * PDFPassageStyle.horizontalPadding - PDFPassageStyle.itemSpacing
         XCTAssertLessThanOrEqual(size.width + padding, 320 - 8)
-        XCTAssertEqual(size.height, hasTarget ? (large ? 176 : 132) : 88)
+        XCTAssertEqual(size.height, hasTarget ? (large ? 220 : 132) : (large ? 132 : 88))
       }
     }
   }
@@ -4941,7 +4941,7 @@ extension StudyTests {
     bar.configure(hasSelectedCard: false, covers: nil, perform: { _ in })
     bar.setDragSelection(selection)
     let strip = try XCTUnwrap(bar.subviews.compactMap { $0 as? UIScrollView }.first)
-    for (width, height): (CGFloat, CGFloat) in [(600, 44), (366, 44), (320, 88), (366, 44), (600, 44)] {
+    for (width, height): (CGFloat, CGFloat) in [(600, 44), (420, 44), (320, 88), (420, 44), (600, 44)] {
       host.frame.size.width = width
       host.layoutIfNeeded()
       bar.layoutIfNeeded()

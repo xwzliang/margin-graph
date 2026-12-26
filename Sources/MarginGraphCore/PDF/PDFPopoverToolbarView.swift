@@ -21,6 +21,7 @@ public struct PDFPopoverToolbarView: View {
     public var onAddToComments: () -> Void
     public var onMerge: () -> Void
     public var onLookUp: () -> Void
+    public var onSpeak: () -> Void
     public var onResearch: () -> Void
     public var onComment: () -> Void
     public var onTag: () -> Void
@@ -43,6 +44,7 @@ public struct PDFPopoverToolbarView: View {
         onAddToComments: @escaping () -> Void = {},
         onMerge: @escaping () -> Void = {},
         onLookUp: @escaping () -> Void = {},
+        onSpeak: @escaping () -> Void = {},
         onResearch: @escaping () -> Void = {},
         onComment: @escaping () -> Void = {},
         onTag: @escaping () -> Void = {},
@@ -64,6 +66,7 @@ public struct PDFPopoverToolbarView: View {
         self.onAddToComments = onAddToComments
         self.onMerge = onMerge
         self.onLookUp = onLookUp
+        self.onSpeak = onSpeak
         self.onResearch = onResearch
         self.onComment = onComment
         self.onTag = onTag
@@ -137,7 +140,7 @@ public struct PDFPopoverToolbarView: View {
             case .edit(let color):
                 PDFSelectionCommands(hasTarget: true, canEmphasize: true, selectedColor: color, perform: perform)
             case .emphasisSelection(let phrase):
-                PDFEmphasisCommands(phrase: phrase, lookUp: onLookUp, research: onResearch, delete: onDeleteEmphasis)
+                PDFEmphasisCommands(phrase: phrase, lookUp: onLookUp, speak: onSpeak, research: onResearch, delete: onDeleteEmphasis)
             }
         }
     }
@@ -153,6 +156,7 @@ public struct PDFPopoverToolbarView: View {
         case .comment: onComment()
         case .tag: onTag()
         case .lookUp: onLookUp()
+        case .speak: onSpeak()
         case .research: onResearch()
         case .edit: onEdit()
         case .splitView: onSplitView()

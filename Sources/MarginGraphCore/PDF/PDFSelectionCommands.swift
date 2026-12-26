@@ -61,7 +61,7 @@ enum PDFNoteAction: String, CaseIterable {
 }
 
 enum PDFSelectionCommand: Equatable {
-    case copy, emphasize, asTitle, addNote, merge, comment, tag, lookUp, research
+    case copy, emphasize, asTitle, addNote, merge, comment, tag, lookUp, speak, research
     case highlight(Int), edit, splitView, delete
     #if os(iOS)
     case excerpt, reuse
@@ -140,7 +140,7 @@ struct PDFSelectionCommands: View {
         case .paired:
             VStack(spacing: 0) {
                 HStack(spacing: 0) { savedLeadActions; copyActions; targetActions; separator; palette }
-                HStack(spacing: 0) { annotations }
+                annotationRows
             }
         case .stacked:
             VStack(spacing: 0) {
@@ -152,7 +152,7 @@ struct PDFSelectionCommands: View {
                     HStack(spacing: 0) { savedLeadActions; copyActions; targetActions }
                 }
                 palette
-                HStack(spacing: 0) { annotations }
+                annotationRows
             }
         }
         #else
@@ -217,11 +217,32 @@ struct PDFSelectionCommands: View {
         }
     }
 
-    @ViewBuilder private var annotations: some View {
+    @ViewBuilder private var annotationIcons: some View {
         iconButton("Look Up", "book", .lookUp).disabled(!hasText)
+        iconButton("Speak", "speaker.wave.2", .speak).disabled(!hasText)
         iconButton("Add Comment", "text.bubble", .comment)
         iconButton("Add Tag", "tag", .tag)
         iconButton("Research", "sparkles", .research).disabled(!hasText)
+    }
+
+    #if os(iOS)
+    @ViewBuilder private var excerptActions: some View {
+        textButton("Excerpt", .excerpt)
+        iconButton("Use selection in card", "rectangle.stack.badge.plus", .reuse)
+    }
+
+    @ViewBuilder private var annotationRows: some View {
+        if largeTargets && selectedColor == nil {
+            HStack(spacing: 0) { annotationIcons }
+            HStack(spacing: 0) { excerptActions }
+        } else {
+            HStack(spacing: 0) { annotations }
+        }
+    }
+    #endif
+
+    @ViewBuilder private var annotations: some View {
+        annotationIcons
         if selectedColor != nil {
             #if os(iOS)
             if let showNoteMenu {
@@ -237,8 +258,7 @@ struct PDFSelectionCommands: View {
         } else {
             #if os(iOS)
             separator
-            textButton("Excerpt", .excerpt)
-            iconButton("Use selection in card", "rectangle.stack.badge.plus", .reuse)
+            excerptActions
             #else
             Image(systemName: "textformat").font(.system(size: 11)).accessibilityHidden(true)
             #endif
@@ -277,6 +297,7 @@ struct PDFSelectionCommands: View {
 struct PDFEmphasisCommands: View {
     let phrase: String
     var lookUp: (() -> Void)? = nil
+    var speak: (() -> Void)? = nil
     let research: () -> Void
     let delete: () -> Void
     #if os(iOS)
@@ -296,6 +317,16 @@ struct PDFEmphasisCommands: View {
                 Button(action: lookUp) { Text("Look Up").padding(.horizontal, 4).emphasisButtonTarget(height: targetHeight) }
                     .disabled(phrase.isEmpty)
                     .accessibilityValue(phrase)
+                Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: separatorHeight)
+            }
+            if let speak {
+                Button(action: speak) {
+                    Image(systemName: "speaker.wave.2").padding(.horizontal, 4).emphasisButtonTarget(minWidth: 26, height: targetHeight)
+                }
+                .disabled(phrase.isEmpty)
+                .accessibilityLabel("Speak")
+                .accessibilityValue(phrase)
+                .hoverHint("Speak")
                 Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: separatorHeight)
             }
             Button(action: research) { Text("Research").padding(.horizontal, 4).emphasisButtonTarget(height: targetHeight) }

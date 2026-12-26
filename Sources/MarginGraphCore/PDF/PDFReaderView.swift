@@ -2026,6 +2026,9 @@ public final class InteractivePDFView: PDFView {
             onLookUp: { [weak self] in
                 self?.handleToolbarLookUp()
             },
+            onSpeak: { [weak self] in
+                self?.handleToolbarSpeak()
+            },
             onResearch: { [weak self] in
                 self?.handleToolbarResearch()
             },
@@ -2132,6 +2135,9 @@ public final class InteractivePDFView: PDFView {
             isArrowFlipped: isArrowFlipped,
             onLookUp: { [weak self] in
                 self?.handleToolbarLookUp()
+            },
+            onSpeak: { [weak self] in
+                self?.handleToolbarSpeak()
             },
             onResearch: { [weak self] in
                 self?.handleToolbarResearch()
@@ -2255,6 +2261,11 @@ public final class InteractivePDFView: PDFView {
             anchorRect = CGRect(x: bounds.midX - 10, y: bounds.midY - 10, width: 20, height: 20)
         }
         lookUpHandler?(text, anchorRect)
+    }
+
+    private func handleToolbarSpeak() {
+        guard let text = selectedTextForLookup() else { return }
+        DictionarySpeaker.shared.speak(text, id: "toolbar:\(DictionaryTextNormalizer.normalize(text))")
     }
 
     private func handleToolbarResearch() {

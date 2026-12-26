@@ -642,6 +642,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       if showingSaved, let saved, let mark = saved.emphasis {
         PDFEmphasisCommands(phrase: mark.phrase,
                             lookUp: { [weak self] in self?.savedAction?(saved, .lookUp) },
+                            speak: { [weak self] in self?.savedAction?(saved, .speak) },
                             research: { [weak self] in self?.savedAction?(saved, .research) },
                             delete: { [weak self] in self?.savedAction?(saved, .delete) },
                             documentOnly: documentOnly)

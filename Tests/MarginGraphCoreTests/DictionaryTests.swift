@@ -237,6 +237,25 @@ final class DictionaryTests: XCTestCase {
     }
     #endif
 
+    @MainActor
+    func testDictionarySpeakerVoiceSelectionAndUtterance() {
+        XCTAssertEqual(DictionarySpeaker.voiceLanguage(for: "ephemeral"), "en-US")
+        XCTAssertEqual(DictionarySpeaker.voiceLanguage(for: "图书馆"), "zh-CN")
+        XCTAssertNil(DictionarySpeaker.makeUtterance(for: "   ...   "))
+
+        let enUtterance = DictionarySpeaker.makeUtterance(for: "  “ephemeral,”  ")
+        XCTAssertEqual(enUtterance?.speechString, "ephemeral")
+        if let voiceLang = enUtterance?.voice?.language {
+            XCTAssertTrue(voiceLang.hasPrefix("en"), "Expected English voice, got \(voiceLang)")
+        }
+
+        let zhUtterance = DictionarySpeaker.makeUtterance(for: "「图书馆」")
+        XCTAssertEqual(zhUtterance?.speechString, "图书馆")
+        if let voiceLang = zhUtterance?.voice?.language {
+            XCTAssertTrue(voiceLang.hasPrefix("zh"), "Expected Chinese voice, got \(voiceLang)")
+        }
+    }
+
     private func gzipCompress(_ input: Data) throws -> Data {
         var stream = z_stream()
         let rc = deflateInit2_(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))

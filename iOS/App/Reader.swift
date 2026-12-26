@@ -4364,6 +4364,7 @@ struct Reader: View {
     if let edit = highlight.emphasis {
       switch command {
       case .lookUp: if !edit.phrase.isEmpty { openLookUp(edit.phrase, rects: highlight.lines) }
+      case .speak: if !edit.phrase.isEmpty { DictionarySpeaker.shared.speak(edit.phrase, id: "toolbar:\(DictionaryTextNormalizer.normalize(edit.phrase))") }
       case .research: if !edit.phrase.isEmpty { research(edit.phrase) }
       case .delete:
         saveEmphasis(edit)
@@ -4393,6 +4394,7 @@ struct Reader: View {
       case .delete:
         if highlight.segment != nil { deletingPassage = highlight } else { deletingCard = card }
       case .lookUp: openLookUp(highlight.text, rects: highlight.lines)
+      case .speak: DictionarySpeaker.shared.speak(highlight.text, id: "toolbar:\(DictionaryTextNormalizer.normalize(highlight.text))")
       case .research: research(highlight.text)
       case .emphasize:
         let lines = PDFHighlightResolver.expandBlockRectsIfNeeded(highlight.lines, in: pdf)
@@ -4551,6 +4553,7 @@ struct Reader: View {
       case .comment, .tag:
         editing = target ?? excerpt
       case .lookUp: openLookUp(excerpt.highlightText, rects: excerpt.highlightRects)
+      case .speak: DictionarySpeaker.shared.speak(excerpt.highlightText, id: "toolbar:\(DictionaryTextNormalizer.normalize(excerpt.highlightText))")
       case .research: research(excerpt.highlightText)
       case .edit, .splitView, .delete: break // Only saved highlights expose these commands.
       }
