@@ -324,8 +324,15 @@ extension CloudOverview {
         return local[id] != nil ? 2 : 3
     }
 
+    private static func normalizedTitleKey(_ title: String) -> String {
+        String(title.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
+    }
+
     // Group notebooks that belong to a single visible document under that document
     // even when titles differ slightly (e.g. punctuation or custom study titles).
+    // When a notebook references multiple study documents (e.g. extra reference
+    // books added to a book's study notebook), nest it under the unique owner
+    // whose normalized title matches the notebook's title.
     // Filter first so a notebook stays reachable when its parent is absent from this tab.
     // When `search` is empty, keep folders collapsed at their level so users can
     // download an entire folder in one click or drill in to sync individual items.
@@ -422,10 +429,24 @@ extension CloudOverview {
             visible = scoped
         }
 
-        var globalOwnerCount = [CloudID: Int]()
+        var ownersByNotebook = [CloudID: [CloudEntry]]()
         for book in items.values where book.id.kind == .document {
             for id in mergedIncludes(of: book.id) where id.kind == .notebook && items[id] != nil {
-                globalOwnerCount[id, default: 0] += 1
+                ownersByNotebook[id, default: []].append(book)
+            }
+        }
+        var primaryOwner = [CloudID: CloudID]()
+        for (nbID, owners) in ownersByNotebook {
+            if owners.count == 1 {
+                primaryOwner[nbID] = owners[0].id
+            } else if let nb = items[nbID] {
+                let key = Self.normalizedTitleKey(nb.displayTitle)
+                if !key.isEmpty {
+                    let exactMatches = owners.filter { Self.normalizedTitleKey($0.displayTitle) == key }
+                    if exactMatches.count == 1 {
+                        primaryOwner[nbID] = exactMatches[0].id
+                    }
+                }
             }
         }
         let books = visible.values.filter { $0.id.kind == .document }.sorted { $0.id < $1.id }
@@ -434,7 +455,7 @@ extension CloudOverview {
         for book in books {
             for id in mergedIncludes(of: book.id) where id.kind == .notebook {
                 guard let notebook = visible[id],
-                      globalOwnerCount[id] == 1,
+                      primaryOwner[id] == book.id,
                       nested.insert(id).inserted else { continue }
                 groups[book.id, default: []].append(notebook)
             }

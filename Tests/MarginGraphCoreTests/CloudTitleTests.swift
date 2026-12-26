@@ -46,6 +46,37 @@ final class CloudTitleTests: XCTestCase {
         XCTAssertTrue(rows.first { $0.id == book2.id }?.notebooks.isEmpty == true)
     }
 
+    func testCatalogRowsNestsMultiDocumentNotebookUnderUniqueNormalizedTitleMatch() {
+        let nb = CloudEntry(
+            id: .init(.notebook, UUID()),
+            title: "Screenplay_ Writing the Picture, 2nd Edition -- by Robin U_ Russin and William Missouri Downs"
+        )
+        let primary = CloudEntry(
+            id: .init(.document, UUID()),
+            title: "Screenplay_ Writing the Picture 2nd Edition -- by Robin U_ Russin and William Missouri Downs",
+            includes: [nb.id]
+        )
+        let ref1 = CloudEntry(id: .init(.document, UUID()), title: "The Art of Character", includes: [nb.id])
+        let ref2 = CloudEntry(id: .init(.document, UUID()), title: "The Art of Plotting", includes: [nb.id])
+        let entries = [primary, ref1, ref2, nb]
+        let info = CloudOverview(remote: Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) }))
+        let rows = info.catalogRows(filter: 0, search: "")
+        // Even though three documents include the notebook, its normalized title
+        // uniquely matches the primary Screenplay document, so it nests there.
+        XCTAssertEqual(Set(rows.map(\.id)), [primary.id, ref1.id, ref2.id])
+        XCTAssertEqual(rows.first { $0.id == primary.id }?.notebooks.map(\.id), [nb.id])
+        XCTAssertTrue(rows.first { $0.id == ref1.id }?.notebooks.isEmpty == true)
+        XCTAssertTrue(rows.first { $0.id == ref2.id }?.notebooks.isEmpty == true)
+
+        // When filtered down to only the primary document + notebook (e.g. synced subset),
+        // the notebook still nests under its matching primary document.
+        var syncedSubset = info
+        syncedSubset.active = [primary.id, nb.id]
+        let syncedRows = syncedSubset.catalogRows(filter: 1, search: "")
+        XCTAssertEqual(syncedRows.map(\.id), [primary.id])
+        XCTAssertEqual(syncedRows.first?.notebooks.map(\.id), [nb.id])
+    }
+
     func testCatalogRowsDisplaysFoldersRecursivelyAndSupportsFiltersSearchAndPartialLocalState() {
         let nbInFolder = CloudEntry(id: .init(.notebook, UUID()), title: "Lecture 1 Notes")
         let sharedNB = CloudEntry(id: .init(.notebook, UUID()), title: "Shared Cross-Folder Notes")
