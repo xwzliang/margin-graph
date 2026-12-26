@@ -185,9 +185,8 @@ public final class PDFDocumentManager: @unchecked Sendable {
             }
         }
 
-        let attributeTitle = document.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String
-        self.title = (attributeTitle?.isEmpty == false ? attributeTitle : nil)
-            ?? url.deletingPathExtension().lastPathComponent
+        let preferredURL = resolvedOriginalURL ?? url
+        self.title = preferredURL.deletingPathExtension().lastPathComponent
     }
 
     public func page(at index: Int) -> PDFPage? {

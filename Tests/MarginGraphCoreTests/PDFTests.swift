@@ -3028,5 +3028,22 @@ final class PDFTests: XCTestCase {
         XCTAssertTrue((crossLine.string ?? "").hasPrefix("The longing"), "cross-line wrapped selection got '\(crossLine.string ?? "")'")
         XCTAssertEqual(crossLine.selectionsByLine().count, 2, "cross-line wrapped selection must preserve both lines")
     }
+
+    func testPDFDocumentManagerUsesFilenameOverMetadataTitle() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mg-title-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let pdfURL = dir.appendingPathComponent("The Art of Character - David Corbett (2013) (alt 1).pdf")
+        var box = CGRect(x: 0, y: 0, width: 200, height: 200)
+        let info: [CFString: Any] = [kCGPDFContextTitle: "The Art of Character"]
+        let ctx = try XCTUnwrap(CGContext(pdfURL as CFURL, mediaBox: &box, info as CFDictionary))
+        ctx.beginPDFPage(nil)
+        ctx.endPDFPage()
+        ctx.closePDF()
+
+        let manager = try PDFDocumentManager(url: pdfURL, knownPlainPDF: true)
+        XCTAssertEqual(manager.title, "The Art of Character - David Corbett (2013) (alt 1)")
+    }
 }
 

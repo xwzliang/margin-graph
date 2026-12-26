@@ -3,6 +3,7 @@ import AppKit
 import UniformTypeIdentifiers
 import PDFKit
 import SQLite3
+import CryptoKit
 import MarginGraphCore
 
 public enum WorkspaceViewMode: String, CaseIterable, Identifiable {
@@ -1411,7 +1412,97 @@ final class AppModel: ObservableObject {
                 NSAlert(error: error).runModal()
             }
         } else {
-            openDocument(url: url, attachToTopic: attachToTopic)
+            await importPlainPDFInBackground(url: url, attachToTopic: attachToTopic)
+        }
+    }
+
+    private struct ImportedPDFPayload: @unchecked Sendable {
+        let document: Document
+        let isNewDocument: Bool
+        let hasHighlights: Bool
+        let localPDF: PDFDocument
+        let preparedManager: PDFDocumentManager?
+    }
+
+    private func importPlainPDFInBackground(url: URL, attachToTopic: Bool) async {
+        let destination = importedDocumentsDirectory
+        let db = self.database
+        let intendedTopic = selectedTopicID
+        pdfUpdateStatus = "Importing " + url.lastPathComponent + "…"
+        defer { pdfUpdateStatus = nil }
+
+        let outcome: Result<ImportedPDFPayload, Error> = await Task.detached(priority: .userInitiated) {
+            do {
+                // Read, hash, and inspect annotations from the local source file before
+                // copying to the managed library (often on SMB/NAS), avoiding a round-trip copy.
+                let sidecarMD5: String? = [
+                    url.appendingPathExtension("md5"),
+                    url.deletingPathExtension().appendingPathExtension("md5")
+                ].lazy.compactMap { candidate in
+                    guard FileManager.default.fileExists(atPath: candidate.path),
+                          let value = try? String(contentsOf: candidate, encoding: .utf8)
+                            .trimmingCharacters(in: .whitespacesAndNewlines),
+                          !value.isEmpty else { return nil }
+                    return value
+                }.first
+                let md5 = try sidecarMD5 ?? Insecure.MD5.hash(data: Data(contentsOf: url))
+                    .map { String(format: "%02x", $0) }.joined()
+                guard let localPDF = PDFDocument(url: url) else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                let pageCount = localPDF.pageCount
+                let hasHighlights = PDFHighlightImporter.hasHighlights(in: localPDF)
+                let copy = try ManagedDocumentImport.copySource(url, into: destination)
+                let title = url.deletingPathExtension().lastPathComponent
+                var existing = try db.getDocumentByMD5(md5: md5)
+                existing?.filePath = copy.path
+                let isNew = (existing == nil)
+                var document = existing ?? Document(
+                    id: Document.stableUUID(md5),
+                    title: title,
+                    filePath: copy.path,
+                    md5: md5,
+                    totalPages: pageCount,
+                    lastVisited: Date(),
+                    documentType: "pdf"
+                )
+                try db.insertDocument(document)
+                document = (try? db.getDocumentByPath(filePath: document.filePath)) ?? document
+                let manager = attachToTopic
+                    ? try? PDFDocumentManager(url: copy, md5: md5, knownPlainPDF: true)
+                    : nil
+                return .success(ImportedPDFPayload(
+                    document: document,
+                    isNewDocument: isNew,
+                    hasHighlights: hasHighlights,
+                    localPDF: localPDF,
+                    preparedManager: manager
+                ))
+            } catch {
+                return .failure(error)
+            }
+        }.value
+
+        switch outcome {
+        case .failure(let error):
+            NSAlert(error: error).runModal()
+        case .success(let payload):
+            guard database === db, !attachToTopic || selectedTopicID == intendedTopic else { return }
+            let doc = payload.document
+            if let existingIndex = documents.firstIndex(where: { $0.id == doc.id }) {
+                documents[existingIndex] = doc
+            } else {
+                documents.insert(doc, at: 0)
+            }
+            if attachToTopic, selectedTopicID != nil {
+                attachExistingDocument(doc, switchAfterAttach: false)
+                switchToDocument(doc, prepared: payload.preparedManager)
+            }
+            scheduleLibraryReloadInBackground()
+            if payload.isNewDocument && payload.hasHighlights && !handledHighlightImportMD5s.contains(doc.md5) {
+                handledHighlightImportMD5s.insert(doc.md5)
+                handlePDFHighlightImport(for: doc, pdfDocument: payload.localPDF, attachToTopic: attachToTopic)
+            }
         }
     }
 
