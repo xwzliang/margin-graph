@@ -1758,6 +1758,7 @@ struct Reader: View {
   @State private var importAfterManager = false
   @State private var closing: Document?
   @State private var tabContentWidth: CGFloat?
+  @State private var tabViewportWidth: CGFloat = 0
   @State private var reconnect: Document?
   @State private var epubFailure: String?
   @State private var epubRetry = 0
@@ -4030,6 +4031,7 @@ struct Reader: View {
   private func tabRow(_ layout: DocumentTabLayout) -> some View {
     let target = TabTarget(selection: pages.book?.id, order: books.map(\.id),
                            width: layout.visibleWidth, reveal: revealSource)
+    let hasOverflow = tabViewportWidth > 0 && (tabContentWidth ?? 0) > tabViewportWidth + 1
     return HStack(spacing: 0) {
       ScrollViewReader { proxy in
         ScrollView(.horizontal, showsIndicators: false) {
@@ -4069,25 +4071,45 @@ struct Reader: View {
             }
           }
           .padding(.leading, layout.inset)
+          .padding(.trailing, hasOverflow ? 16 : 0)
           .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tabContentWidth = $0 }
-        }.accessibilityIdentifier("document.tabs")
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tabViewportWidth = $0 }
+        .accessibilityIdentifier("document.tabs")
+        .overlay(alignment: .trailing) {
+          if hasOverflow {
+            LinearGradient(
+              colors: [
+                MarginNoteTheme.documentTabBarBackground.opacity(0),
+                MarginNoteTheme.documentTabBarBackground
+              ],
+              startPoint: .leading,
+              endPoint: .trailing
+            )
+            .frame(width: 24)
+            .allowsHitTesting(false)
+          }
+        }
         .onChange(of: target, initial: true) { _, target in
           if let id = target.selection { proxy.scrollTo(id, anchor: .center) }
         }
       }
       // Keep actions beside short tab lists and reachable when the tabs scroll.
       .frame(maxWidth: tabContentWidth)
-      Button { documentManager = .addExisting } label: { tabAction("Add document", "plus") }
-        .buttonStyle(.plain)
       if books.count > 1 {
         Button {
           findingText = false
           options = nil
           paneMenu = .documents
-        } label: { tabAction("All study documents", "chevron.down") }
+        } label: {
+          tabAction(hasOverflow ? "More study documents" : "All study documents",
+                    hasOverflow ? "ellipsis" : "chevron.down")
+        }
         .buttonStyle(.plain)
         .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.documents: $0] }
       }
+      Button { documentManager = .addExisting } label: { tabAction("Add document", "plus") }
+        .buttonStyle(.plain)
       Spacer(minLength: 0)
       Button { documentManager = .manage } label: {
         if layout.compact {

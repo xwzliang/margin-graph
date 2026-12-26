@@ -135,7 +135,7 @@ public struct StudyDocumentManagementSheet: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             } else {
                 ScrollView {
-                    VStack(spacing: 6) {
+                    LazyVStack(spacing: 6) {
                         ForEach(documents) { doc in
                             HStack(spacing: 12) {
                                 Image(systemName: format(for: doc).symbol)
@@ -309,7 +309,7 @@ public struct StudyDocumentManagementSheet: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             } else {
                 ScrollView {
-                    VStack(spacing: 6) {
+                    LazyVStack(spacing: 6) {
                         ForEach(availableDocuments) { doc in
                             HStack(spacing: 12) {
                                 Image(systemName: format(for: doc).symbol)

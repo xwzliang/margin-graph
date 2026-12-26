@@ -580,14 +580,35 @@ final class AppModel: ObservableObject {
         updateLibrary(from: LibraryCatalog(database: database))
     }
 
+    private var pendingLibraryReloadTask: Task<Void, Never>?
+    private var pendingDocumentWrites = 0
+    private var needsActiveDocumentSyncAfterManage = false
+
     func reloadLibraryInBackground() {
         let db = self.database
         Task.detached(priority: .utility) { [weak self] in
             let catalog = LibraryCatalog(database: db)
             await MainActor.run { [weak self] in
-                guard let self, self.database === db else { return }
+                guard let self, self.database === db, self.pendingDocumentWrites == 0 else { return }
                 self.updateLibrary(from: catalog)
             }
+        }
+    }
+
+    private func scheduleLibraryReloadInBackground(delayNanoseconds: UInt64 = 350_000_000) {
+        pendingLibraryReloadTask?.cancel()
+        let db = self.database
+        pendingLibraryReloadTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: delayNanoseconds)
+            guard !Task.isCancelled, let self, self.database === db else { return }
+            let writeTask = self.pendingCardWrite
+            await writeTask?.value
+            guard !Task.isCancelled, self.database === db, self.pendingDocumentWrites == 0 else { return }
+            let catalog = await Task.detached(priority: .utility) {
+                LibraryCatalog(database: db)
+            }.value
+            guard !Task.isCancelled, self.database === db, self.pendingDocumentWrites == 0 else { return }
+            self.updateLibrary(from: catalog)
         }
     }
 
@@ -2571,21 +2592,25 @@ final class AppModel: ObservableObject {
         objectWillChange.send()
     }
 
-    func attachExistingDocument(_ document: Document) {
+    func attachExistingDocument(_ document: Document, switchAfterAttach: Bool = true) {
         guard let topicID = selectedTopicID else { return }
         let db = self.database
-        let previousStudyDocuments = studyDocuments
-        let previousTopic = topics.first(where: { $0.id == topicID })
-        if !studyDocuments.contains(where: { Database.bookHashesMatch($0.md5, document.md5) }) {
+        let wasInStudyDocuments = studyDocuments.contains(where: { Database.bookHashesMatch($0.md5, document.md5) })
+        let hadMD5InTopic = topics.first(where: { $0.id == topicID })?.bookMD5List
+            .contains(where: { Database.bookHashesMatch($0, document.md5) }) ?? false
+
+        if !wasInStudyDocuments {
             studyDocuments.append(document)
         }
-        if let i = topics.firstIndex(where: { $0.id == topicID }),
-           !topics[i].bookMD5List.contains(where: { Database.bookHashesMatch($0, document.md5) }) {
+        if let i = topics.firstIndex(where: { $0.id == topicID }), !hadMD5InTopic {
             topics[i].bookMD5List.append(document.md5)
             topics[i].updatedAt = Date()
         }
-        switchToDocument(document)
+        if switchAfterAttach {
+            switchToDocument(document)
+        }
 
+        pendingDocumentWrites += 1
         let prior = pendingCardWrite
         pendingCardWrite = Task { [weak self] in
             await prior?.value
@@ -2598,17 +2623,21 @@ final class AppModel: ObservableObject {
                 }
             }.value
             await MainActor.run { [weak self] in
-                guard let self, self.database === db else { return }
+                guard let self else { return }
+                self.pendingDocumentWrites = max(0, self.pendingDocumentWrites - 1)
+                guard self.database === db else { return }
                 if let error {
                     if self.selectedTopicID == topicID {
-                        self.studyDocuments = previousStudyDocuments
-                        if let previousTopic, let i = self.topics.firstIndex(where: { $0.id == topicID }) {
-                            self.topics[i] = previousTopic
+                        if !wasInStudyDocuments {
+                            self.studyDocuments.removeAll { Database.bookHashesMatch($0.md5, document.md5) }
+                        }
+                        if !hadMD5InTopic, let i = self.topics.firstIndex(where: { $0.id == topicID }) {
+                            self.topics[i].bookMD5List.removeAll { Database.bookHashesMatch($0, document.md5) }
                         }
                     }
                     self.databaseErrorMessage = error.localizedDescription
                 } else {
-                    self.reloadLibraryInBackground()
+                    self.scheduleLibraryReloadInBackground()
                 }
             }
         }
@@ -2617,11 +2646,10 @@ final class AppModel: ObservableObject {
     func detachDocument(_ document: Document) {
         guard let topicID = selectedTopicID else { return }
         let db = self.database
-        let previousStudyDocuments = studyDocuments
-        let previousTopic = topics.first(where: { $0.id == topicID })
-        let previousActive = activeDocument
-        let previousManager = manager
-        let previousDocumentCards = documentCards
+        let removedIndex = studyDocuments.firstIndex(where: { Database.bookHashesMatch($0.md5, document.md5) })
+        let removedMD5Index = topics.first(where: { $0.id == topicID })?.bookMD5List
+            .firstIndex(where: { Database.bookHashesMatch($0, document.md5) })
+        let previousLastMD5 = topics.first(where: { $0.id == topicID })?.lastDocumentMD5
 
         studyDocuments.removeAll { Database.bookHashesMatch($0.md5, document.md5) }
         if let i = topics.firstIndex(where: { $0.id == topicID }) {
@@ -2632,11 +2660,16 @@ final class AppModel: ObservableObject {
             topics[i].updatedAt = Date()
         }
         if let active = activeDocument, Database.bookHashesMatch(active.md5, document.md5) {
-            if let lastMD5 = selectedTopic?.lastDocumentMD5,
-               let lastDoc = studyDocuments.first(where: { $0.md5 == lastMD5 }) {
-                switchToDocument(lastDoc)
-            } else if let first = studyDocuments.first {
-                switchToDocument(first)
+            let next = selectedTopic?.lastDocumentMD5.flatMap { lastMD5 in
+                studyDocuments.first(where: { $0.md5 == lastMD5 })
+            } ?? studyDocuments.first
+            if isManagingDocuments {
+                // Defer PDF loading until the Manage sheet closes so removing
+                // multiple documents in a row never stalls mid-cleanup.
+                activeDocument = next
+                needsActiveDocumentSyncAfterManage = true
+            } else if let next {
+                switchToDocument(next)
             } else {
                 activeDocument = nil
                 manager = nil
@@ -2644,6 +2677,7 @@ final class AppModel: ObservableObject {
             }
         }
 
+        pendingDocumentWrites += 1
         let prior = pendingCardWrite
         pendingCardWrite = Task { [weak self] in
             await prior?.value
@@ -2656,22 +2690,41 @@ final class AppModel: ObservableObject {
                 }
             }.value
             await MainActor.run { [weak self] in
-                guard let self, self.database === db else { return }
+                guard let self else { return }
+                self.pendingDocumentWrites = max(0, self.pendingDocumentWrites - 1)
+                guard self.database === db else { return }
                 if let error {
                     if self.selectedTopicID == topicID {
-                        self.studyDocuments = previousStudyDocuments
-                        if let previousTopic, let i = self.topics.firstIndex(where: { $0.id == topicID }) {
-                            self.topics[i] = previousTopic
+                        if let removedIndex, !self.studyDocuments.contains(where: { Database.bookHashesMatch($0.md5, document.md5) }) {
+                            self.studyDocuments.insert(document, at: min(removedIndex, self.studyDocuments.count))
                         }
-                        self.activeDocument = previousActive
-                        self.manager = previousManager
-                        self.documentCards = previousDocumentCards
+                        if let i = self.topics.firstIndex(where: { $0.id == topicID }) {
+                            if let removedMD5Index, !self.topics[i].bookMD5List.contains(where: { Database.bookHashesMatch($0, document.md5) }) {
+                                self.topics[i].bookMD5List.insert(document.md5, at: min(removedMD5Index, self.topics[i].bookMD5List.count))
+                            }
+                            if self.topics[i].lastDocumentMD5 == nil {
+                                self.topics[i].lastDocumentMD5 = previousLastMD5
+                            }
+                        }
                     }
                     self.databaseErrorMessage = error.localizedDescription
                 } else {
-                    self.reloadLibraryInBackground()
+                    self.scheduleLibraryReloadInBackground()
                 }
             }
+        }
+    }
+
+    func finishManagingDocuments() {
+        isManagingDocuments = false
+        guard needsActiveDocumentSyncAfterManage else { return }
+        needsActiveDocumentSyncAfterManage = false
+        if let next = activeDocument ?? studyDocuments.first {
+            switchToDocument(next)
+        } else {
+            activeDocument = nil
+            manager = nil
+            documentCards = []
         }
     }
 
@@ -4401,7 +4454,9 @@ struct StudyWorkspaceView: View {
                 }
             )
         }
-        .sheet(isPresented: $model.isManagingDocuments) {
+        .sheet(isPresented: $model.isManagingDocuments, onDismiss: {
+            model.finishManagingDocuments()
+        }) {
             StudyDocumentManagementSheet(
                 documents: model.studyDocuments,
                 allDocuments: model.documents,
@@ -4414,7 +4469,7 @@ struct StudyWorkspaceView: View {
                     model.detachDocument(doc)
                 },
                 onAddExistingDocument: { doc in
-                    model.attachExistingDocument(doc)
+                    model.attachExistingDocument(doc, switchAfterAttach: false)
                 },
                 onImportDocument: {
                     model.isManagingDocuments = false
@@ -4423,7 +4478,7 @@ struct StudyWorkspaceView: View {
                     }
                 },
                 onDismiss: {
-                    model.isManagingDocuments = false
+                    model.finishManagingDocuments()
                 }
             )
         }

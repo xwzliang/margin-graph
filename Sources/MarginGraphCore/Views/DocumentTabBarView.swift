@@ -18,6 +18,8 @@ public struct DocumentTabBarView: View {
 
     @State private var showingDocuments = false
     @State private var hoveredDocID: UUID? = nil
+    @State private var tabContentWidth: CGFloat = 0
+    @State private var tabViewportWidth: CGFloat = 0
 
     public init(
         documents: [Document],
@@ -45,6 +47,7 @@ public struct DocumentTabBarView: View {
     }
 
     public var body: some View {
+        let hasOverflow = tabViewportWidth > 0 && tabContentWidth > tabViewportWidth + 1
         HStack(spacing: 0) {
             // Horizontal scrollable tabs with auto-scrolling
             ScrollViewReader { proxy in
@@ -54,44 +57,27 @@ public struct DocumentTabBarView: View {
                             tabItem(for: doc)
                                 .id(doc.id)
                         }
-
-                        // Add Document (+) button
-                        if let onAddDocument {
-                            Button(action: onAddDocument) {
-                                Image(systemName: "plus")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(Color.secondary)
-                                    .frame(width: 26, height: 26)
-                                    .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 4))
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .padding(.leading, 4)
-                            .appTooltip("Add Document to Notebook…")
-                        }
-
-                        // Tab switcher dropdown menu for quick access to all documents
-                        if documents.count > 1 {
-                            Button { showingDocuments = true } label: {
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                    .foregroundStyle(Color.secondary)
-                                    .frame(width: 22, height: 26)
-                                    .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .padding(.leading, 2)
-                            .appTooltip("All Study Documents")
-                            .anchorPreference(key: DocumentChooser.self, value: .bounds) { anchor in
-                                guard showingDocuments else { return nil }
-                                return DocumentChooser.Request(anchor: anchor, documents: documents, active: activeDocument,
-                                                               select: onSelectDocument, dismiss: { showingDocuments = false })
-                            }
-                        }
                     }
-                    .padding(.horizontal, 8)
+                    .padding(.leading, 8)
+                    .padding(.trailing, hasOverflow ? 20 : 4)
                     .padding(.top, 4)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tabContentWidth = $0 }
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tabViewportWidth = $0 }
+                .frame(maxWidth: tabContentWidth > 0 ? tabContentWidth : nil)
+                .overlay(alignment: .trailing) {
+                    if hasOverflow {
+                        LinearGradient(
+                            colors: [
+                                MarginNoteTheme.documentTabBarBackground.opacity(0),
+                                MarginNoteTheme.documentTabBarBackground
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: 24)
+                        .allowsHitTesting(false)
+                    }
                 }
                 .onAppear {
                     scrollToActiveTab(proxy: proxy)
@@ -102,6 +88,45 @@ public struct DocumentTabBarView: View {
                 .onChange(of: activeDocument?.md5) {
                     scrollToActiveTab(proxy: proxy)
                 }
+            }
+
+            // Overflow / tab switcher button stays pinned when tabs scroll
+            if documents.count > 1 {
+                Button { showingDocuments = true } label: {
+                    Image(systemName: hasOverflow ? "ellipsis" : "chevron.down")
+                        .font(.system(size: hasOverflow ? 11 : 9.5, weight: .semibold))
+                        .foregroundStyle(hasOverflow ? Color.primary.opacity(0.75) : Color.secondary)
+                        .frame(width: 24, height: 24)
+                        .background(
+                            Color.secondary.opacity(hasOverflow ? 0.14 : 0.08),
+                            in: RoundedRectangle(cornerRadius: 4)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 4)
+                .appTooltip(hasOverflow ? "More Documents (\(documents.count))" : "All Study Documents")
+                .accessibilityLabel(hasOverflow ? "More Study Documents" : "All Study Documents")
+                .anchorPreference(key: DocumentChooser.self, value: .bounds) { anchor in
+                    guard showingDocuments else { return nil }
+                    return DocumentChooser.Request(anchor: anchor, documents: documents, active: activeDocument,
+                                                   select: onSelectDocument, dismiss: { showingDocuments = false })
+                }
+            }
+
+            // Add Document (+) button stays pinned next to the tabs
+            if let onAddDocument {
+                Button(action: onAddDocument) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.secondary)
+                        .frame(width: 24, height: 24)
+                        .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 4))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 4)
+                .appTooltip("Add Document to Notebook…")
             }
 
             Spacer(minLength: 8)
