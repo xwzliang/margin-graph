@@ -4343,7 +4343,7 @@ struct Reader: View {
           // secondary text selection (matching macOS).
           if selected != nil { return }
         }
-        if pdfToolbarID != nil || (!documentOnly && (selected != nil || mapActions.toolbarID != nil)) {
+        if pdfToolbarID != nil || activeHighlight != nil || (!documentOnly && (selected != nil || mapActions.toolbarID != nil)) {
           (pages.view.superview as? ReaderPDFHost)?.selectionBar.dismissImmediately()
           pdfToolbarID = nil
           mapActions.toolbarID = nil
