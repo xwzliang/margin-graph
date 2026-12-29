@@ -426,4 +426,18 @@ final class MarginPackageExporterTests: XCTestCase {
         XCTAssertNil(lm.entry(forId: entry.id))
         XCTAssertTrue(lm.libraries.first(where: { $0.isBuiltIn })?.isDefault == true)
     }
+
+    func testMissingPathMessageMentionsUnmountedVolume() {
+        let volumeURL = URL(fileURLWithPath: "/Volumes/omv/backups/marginnote/main/MarginGraph.sqlite")
+        let unmounted = LibraryManager.missingPathMessage(for: volumeURL, volumeExists: { _ in false })
+        XCTAssertTrue(unmounted.contains("“omv” is not mounted"))
+        XCTAssertTrue(unmounted.contains(volumeURL.path))
+
+        let mounted = LibraryManager.missingPathMessage(for: volumeURL, volumeExists: { _ in true })
+        XCTAssertEqual(mounted, "File or folder not found at \(volumeURL.path)")
+
+        let localURL = URL(fileURLWithPath: "/tmp/does-not-exist/MarginGraph.sqlite")
+        let local = LibraryManager.missingPathMessage(for: localURL, volumeExists: { _ in false })
+        XCTAssertEqual(local, "File or folder not found at \(localURL.path)")
+    }
 }

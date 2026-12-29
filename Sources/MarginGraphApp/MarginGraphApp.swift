@@ -416,6 +416,7 @@ final class AppModel: ObservableObject {
     private var externalLibraryDirectory: URL?
     @Published var isExternalDatabase: Bool = false
     @Published var isOpeningDatabase: Bool = false
+    private var isProbingDatabase: Bool = false
     @Published private(set) var isImportingMarginNote = false
     @Published var isExportingDocument: Bool = false
     @Published var databaseOpeningStatus: String = ""
@@ -1714,11 +1715,11 @@ final class AppModel: ObservableObject {
     }
 
     func openMarginNoteBackup(at requestedURL: URL, startupLibrary: LibraryEntry? = nil, alreadyOpening: Bool = false) async {
-        guard !isImportingMarginNote, alreadyOpening || !isOpeningDatabase else { return }
-        isOpeningDatabase = true
-        databaseOpeningStatus = "Loading library..."
+        guard !isImportingMarginNote, alreadyOpening || (!isOpeningDatabase && !isProbingDatabase) else { return }
+        isProbingDatabase = true
         var openedExternal = false
         defer {
+            isProbingDatabase = false
             isOpeningDatabase = false
             databaseOpeningStatus = ""
             if alreadyOpening && !openedExternal && !isExternalDatabase {
@@ -1745,12 +1746,16 @@ final class AppModel: ObservableObject {
 
         switch probe {
         case .notFound:
-            if startupLibrary == nil { databaseErrorMessage = "File or folder not found at \(requestedURL.path)" }
+            if startupLibrary == nil {
+                databaseErrorMessage = LibraryManager.missingPathMessage(for: requestedURL)
+            }
             return
         case .noSQLiteFound(let folderName):
             databaseErrorMessage = "No SQLite database found inside \(folderName)"
             return
         case .plainMarginGraphSQLite(let url):
+            isOpeningDatabase = true
+            databaseOpeningStatus = "Loading library..."
             do {
                 let (newDb, catalog) = try await Self.openCatalog(at: url)
                 self.database = newDb
@@ -1768,6 +1773,8 @@ final class AppModel: ObservableObject {
             }
             return
         case .backup(let dir, let dbURL, let restored, let urlAsSidecar, let resolvedURL):
+            isOpeningDatabase = true
+            databaseOpeningStatus = "Loading library..."
             backupDir = dir
             sqliteURL = dbURL
             isRestoredLibrary = restored
@@ -5389,7 +5396,7 @@ struct MarginGraphApp: App {
             .modifier(AppSettings(presented: $settings))
             .pomodoroBreakReminder()
             .alert("Database Error", isPresented: Binding(
-                get: { model.databaseErrorMessage != nil },
+                get: { model.databaseErrorMessage != nil && !model.isShowingManageLibraries },
                 set: { if !$0 { model.databaseErrorMessage = nil } }
             )) {
                 Button("OK") { model.databaseErrorMessage = nil }

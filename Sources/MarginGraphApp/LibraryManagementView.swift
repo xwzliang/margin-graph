@@ -86,6 +86,14 @@ struct LibraryManagementView: View {
             .background(Color(NSColor.windowBackgroundColor))
         }
         .frame(width: LibraryPanelLayout.width, height: LibraryPanelLayout.height)
+        .alert("Database Error", isPresented: Binding(
+            get: { model.databaseErrorMessage != nil },
+            set: { if !$0 { model.databaseErrorMessage = nil } }
+        )) {
+            Button("OK") { model.databaseErrorMessage = nil }
+        } message: {
+            Text(model.databaseErrorMessage ?? "")
+        }
     }
 
     @ViewBuilder

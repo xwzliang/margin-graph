@@ -316,6 +316,24 @@ public final class LibraryManager: ObservableObject {
         return parentDir.appendingPathComponent(folderName, isDirectory: true)
     }
 
+    /// Formats a user-facing error when a library file or folder cannot be found,
+    /// calling out an unmounted `/Volumes/<name>` volume when applicable.
+    public nonisolated static func missingPathMessage(
+        for url: URL,
+        volumeExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> String {
+        let path = url.path
+        let components = (path as NSString).pathComponents
+        if components.count >= 3, components[0] == "/", components[1] == "Volumes" {
+            let volumeName = components[2]
+            let volumeRoot = "/Volumes/\(volumeName)"
+            if !volumeExists(volumeRoot) {
+                return "The volume “\(volumeName)” is not mounted, so MarginGraph cannot open:\n\(path)\n\nConnect or mount “\(volumeName)” and try again."
+            }
+        }
+        return "File or folder not found at \(path)"
+    }
+
     private nonisolated static func sanitizeFolderName(_ name: String) -> String {
         let invalid = CharacterSet(charactersIn: "/:\\?%*|\"<>")
         let cleaned = name.components(separatedBy: invalid).joined(separator: "_")
