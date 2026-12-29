@@ -565,8 +565,9 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
       .disabled(menuAnchor == .pdfNote)
       .accessibilityHidden(menuAnchor == .pdfNote || menuAnchor?.isDocumentPanel == true || (menuAnchor?.isDocumentMenu == true ? (reading || both) : (menuAnchor != nil && !reading)))
       .overlayPreferenceValue(OptionsAnchor.self) { anchors in
-        Group {
-          if let menuAnchor, let anchor = anchors[menuAnchor] ?? (menuAnchor.isDocumentPanel ? anchors[.settings] : nil) {
+        let anchor = menuAnchor.flatMap { anchors[$0] ?? ($0.isDocumentPanel ? anchors[.settings] : nil) }
+        TransientOverlay(presented: menuAnchor != nil && anchor != nil) {
+          if let menuAnchor, let anchor {
             GeometryReader { proxy in
               let pane: NotebookMenuAnchor = menuAnchor == .settings || menuAnchor == .share ? .studyPane : .documentPane
               let bounds = anchors[pane].map { proxy[$0] } ?? CGRect(origin: .zero, size: proxy.size)
@@ -575,7 +576,6 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
             }
           }
         }
-        .allowsHitTesting(menuAnchor != nil)
       }
       // When shrinking hides a pane, its menu can lose its anchor while
       // continuing to disable input. Keep the mode and preferred sizes intact.
@@ -811,6 +811,7 @@ struct PaneTool: View {
         }
       }
       .background(highlight, in: RoundedRectangle(cornerRadius: 7))
+      .motionAnimation(MotionTokens.micro, value: selected)
       .frame(width: width, height: NotebookToolbarLayout.barHeight)
       .contentShape(Rectangle())
     }.hoverEffect(.highlight)

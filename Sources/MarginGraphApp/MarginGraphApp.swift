@@ -139,15 +139,11 @@ final class AppModel: ObservableObject {
     }
 
     func toggleMindMapSearch() {
-        withAnimation(.easeInOut(duration: 0.15)) {
-            isMindMapSearchPresented.toggle()
-            if isMindMapSearchPresented {
-                if !mindMapSearchQuery.isEmpty {
-                    jumpToCurrentMindMapMatch()
-                }
-            } else {
-                closeMindMapSearch()
-            }
+        if isMindMapSearchPresented {
+            closeMindMapSearch()
+        } else {
+            isMindMapSearchPresented = true
+            if !mindMapSearchQuery.isEmpty { jumpToCurrentMindMapMatch() }
         }
     }
 
@@ -4314,7 +4310,6 @@ struct WorkspaceDocumentTabs: View {
 
 struct StudyWorkspaceView: View {
     @ObservedObject var model: AppModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var pdfWidth: CGFloat? = nil
     @State private var savedSplitPDFWidth: CGFloat? = nil
@@ -4632,9 +4627,7 @@ struct StudyWorkspaceView: View {
                     try? await Task.sleep(nanoseconds: 100_000_000)
                     guard !Task.isCancelled else { return }
                     if isDraggingSplitDivider {
-                        MotionTokens.withMotion(MotionTokens.micro, reduceMotion: reduceMotion) {
-                            self.pdfWidth = candidatePDF
-                        }
+                        self.pdfWidth = candidatePDF
                     }
                 }
             }
@@ -4644,9 +4637,7 @@ struct StudyWorkspaceView: View {
 
                 if let liveX = liveDividerX {
                     let finalPDF = min(max(minPDF, totalWidth - liveX), maxPDF)
-                    MotionTokens.withMotion(MotionTokens.micro, reduceMotion: reduceMotion) {
-                        self.pdfWidth = finalPDF
-                    }
+                    self.pdfWidth = finalPDF
                 }
 
                 dragStartPDFWidth = nil
@@ -4668,9 +4659,7 @@ struct StudyWorkspaceView: View {
             Button {
                 guard !isDraggingSplitDivider else { return }
                 savedSplitPDFWidth = currentPDFWidth
-                MotionTokens.withMotion(MotionTokens.pane, reduceMotion: reduceMotion) {
-                    model.selectWorkspaceMode(.readerOnly)
-                }
+                model.selectWorkspaceMode(.readerOnly)
             } label: {
                 NotebookDivider.arrow("chevron.left")
                     .enlargedHitTarget(width: 20, height: 26)
@@ -4681,9 +4670,7 @@ struct StudyWorkspaceView: View {
             Button {
                 guard !isDraggingSplitDivider else { return }
                 savedSplitPDFWidth = currentPDFWidth
-                MotionTokens.withMotion(MotionTokens.pane, reduceMotion: reduceMotion) {
-                    model.selectWorkspaceMode(.mindMapOnly)
-                }
+                model.selectWorkspaceMode(.mindMapOnly)
             } label: {
                 NotebookDivider.arrow("chevron.right")
                     .enlargedHitTarget(width: 20, height: 26)
@@ -4753,17 +4740,20 @@ struct StudyWorkspaceView: View {
     }
 
     private func restoreSplit() {
-        MotionTokens.withMotion(MotionTokens.pane, reduceMotion: reduceMotion) {
-            model.selectWorkspaceMode(.splitView)
-            if let savedSplitPDFWidth { pdfWidth = savedSplitPDFWidth }
-        }
+        model.selectWorkspaceMode(.splitView)
+        if let savedSplitPDFWidth { pdfWidth = savedSplitPDFWidth }
     }
 
     private var mindMapPane: some View {
         StudyMindMapPane(model: model) {
-            if model.isMindMapSearchPresented {
-                MindMapSearchBarView(model: model, panel: $mapSearchPanel)
+            ZStack {
+                if model.isMindMapSearchPresented {
+                    MindMapSearchBarView(model: model, panel: $mapSearchPanel)
+                        .transition(.opacity)
+                }
             }
+            .allowsHitTesting(model.isMindMapSearchPresented)
+            .motionAnimation(MotionTokens.micro, value: model.isMindMapSearchPresented)
             MindMapCanvasView(
                 cards: model.displayedMapCards,
                 links: model.links,

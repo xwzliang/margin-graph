@@ -38,10 +38,10 @@ public struct DocumentTabBarView: View {
         self.onManageDocuments = onManageDocuments
     }
 
-    private func scrollToActiveTab(proxy: ScrollViewProxy) {
+    private func scrollToActiveTab(proxy: ScrollViewProxy, animated: Bool = true) {
         let matchingDoc = documents.first(where: { $0.id == activeDocument?.id || $0.md5 == activeDocument?.md5 })
         if let targetID = matchingDoc?.id {
-            MotionTokens.withMotion(MotionTokens.pane, reduceMotion: reduceMotion) {
+            MotionTokens.withMotion(MotionTokens.pane, reduceMotion: reduceMotion || !animated) {
                 proxy.scrollTo(targetID, anchor: .center)
             }
         }
@@ -81,7 +81,7 @@ public struct DocumentTabBarView: View {
                     }
                 }
                 .onAppear {
-                    scrollToActiveTab(proxy: proxy)
+                    scrollToActiveTab(proxy: proxy, animated: false)
                 }
                 .onChange(of: activeDocument?.id) {
                     scrollToActiveTab(proxy: proxy)
@@ -207,6 +207,8 @@ public struct DocumentTabBarView: View {
                     .frame(height: 2)
                 }
             }
+            .motionAnimation(MotionTokens.micro, value: isActive)
+            .motionAnimation(MotionTokens.micro, value: isHovered)
         )
         .overlay(
             UnevenRoundedRectangle(
@@ -250,37 +252,39 @@ enum DocumentChooser: PreferenceKey {
 extension View {
     func documentChooser() -> some View {
         overlayPreferenceValue(DocumentChooser.self) { request in
-            if let request {
-                GeometryReader { pane in
-                    InWindowPopoverContainer(anchorFrame: pane[request.anchor], containerWidth: pane.size.width,
-                                             containerHeight: pane.size.height, popoverWidth: 290,
-                                             onDismiss: request.dismiss) {
-                        ScrollView {
-                            LazyVStack(spacing: 0) {
-                                ForEach(request.documents, id: \.id) { document in
-                                    let active = request.active?.id == document.id || request.active?.md5 == document.md5
-                                    Button {
-                                        request.dismiss()
-                                        request.select(document)
-                                    } label: {
-                                        ShelfMenuLabel(title: document.title, icon: active ? "checkmark" :
-                                            DocumentTabBarView.format(for: document).symbol)
+            TransientOverlay(presented: request != nil) {
+                if let request {
+                    GeometryReader { pane in
+                        InWindowPopoverContainer(anchorFrame: pane[request.anchor], containerWidth: pane.size.width,
+                                                 containerHeight: pane.size.height, popoverWidth: 290,
+                                                 onDismiss: request.dismiss) {
+                            ScrollView {
+                                LazyVStack(spacing: 0) {
+                                    ForEach(request.documents, id: \.id) { document in
+                                        let active = request.active?.id == document.id || request.active?.md5 == document.md5
+                                        Button {
+                                            request.dismiss()
+                                            request.select(document)
+                                        } label: {
+                                            ShelfMenuLabel(title: document.title, icon: active ? "checkmark" :
+                                                DocumentTabBarView.format(for: document).symbol)
+                                        }
+                                        .accessibilityAddTraits(active ? .isSelected : [])
                                     }
-                                    .accessibilityAddTraits(active ? .isSelected : [])
-                                }
-                                if let manage = request.manage {
-                                    Button {
-                                        request.dismiss()
-                                        manage()
-                                    } label: {
-                                        ShelfMenuLabel(title: "Manage Documents…", icon: "doc.on.doc")
+                                    if let manage = request.manage {
+                                        Button {
+                                            request.dismiss()
+                                            manage()
+                                        } label: {
+                                            ShelfMenuLabel(title: "Manage Documents…", icon: "doc.on.doc")
+                                        }
                                     }
-                                }
-                            }.buttonStyle(.plain)
+                                }.buttonStyle(.plain)
+                            }
+                            .scrollBounceBehavior(.basedOnSize)
+                            .frame(height: min(CGFloat(request.rowCount) * 30, 320, max(0, pane.size.height - 48)))
+                            .padding(6)
                         }
-                        .scrollBounceBehavior(.basedOnSize)
-                        .frame(height: min(CGFloat(request.rowCount) * 30, 320, max(0, pane.size.height - 48)))
-                        .padding(6)
                     }
                 }
             }

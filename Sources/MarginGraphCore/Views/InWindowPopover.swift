@@ -121,7 +121,6 @@ public struct InWindowPopoverContainer<Content: View>: View {
     #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var height: CGFloat = 0
-    @State private var appeared = false
 
     public init(
         anchorFrame: CGRect,
@@ -166,7 +165,8 @@ public struct InWindowPopoverContainer<Content: View>: View {
         let left = max(margin, min(idealLeft, containerWidth - effectiveWidth - margin))
 
         // Arrow points to anchorFrame.midX relative to popover card
-        let arrowX = anchorFrame.midX - left
+        let inset = min(effectiveWidth / 2, cornerRadius + arrowWidth / 2)
+        let arrowX = min(effectiveWidth - inset, max(inset, anchorFrame.midX - left))
         let below = anchorFrame.maxY + 2
         let above = anchorFrame.minY - 2 - height
         let pointsDown = containerHeight.map { below + height > $0 - margin && above >= margin } ?? false
@@ -190,6 +190,9 @@ public struct InWindowPopoverContainer<Content: View>: View {
             fallback: MotionTokens.reduceMotionCrossfade
         )
 
+        // The first measurement can flip the bubble above a low anchor.
+        // Never display or interpolate its provisional below-anchor offset.
+        let measured = height > arrowHeight
         ZStack(alignment: .topLeading) {
             // Dismissal backdrop
             #if os(iOS)
@@ -216,8 +219,17 @@ public struct InWindowPopoverContainer<Content: View>: View {
             #endif
 
             // Popover Card
-            VStack(spacing: 0) {
-                content()
+            Group {
+                if let containerHeight {
+                    ViewThatFits(in: .vertical) {
+                        VStack(spacing: 0) { content() }
+                        ScrollView { VStack(spacing: 0) { content() } }
+                    }
+                    .frame(maxHeight: max(0, containerHeight - 2 * margin - arrowHeight))
+                    .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    VStack(spacing: 0) { content() }
+                }
             }
             .frame(width: effectiveWidth)
             .padding(pointsDown ? .bottom : .top, arrowHeight)
@@ -227,16 +239,16 @@ public struct InWindowPopoverContainer<Content: View>: View {
             .overlay(bubble.stroke(border, lineWidth: 0.8))
             .shadow(color: Color.black.opacity(0.10), radius: 6, x: 0, y: 3)
             .shadow(color: Color.black.opacity(0.14), radius: 18, x: 0, y: 8)
+            .transaction { $0.animation = nil }
             // Animate scale and opacity independently of clamped offset so edges never overshoot.
-            .scaleEffect(appeared || reduceMotion ? 1.0 : 0.96, anchor: anchorPoint)
-            .opacity(appeared ? 1.0 : 0.0)
-            .animation(entranceAnimation, value: appeared)
+            .scaleEffect(measured || reduceMotion ? 1.0 : 0.96, anchor: anchorPoint)
+            .opacity(measured ? 1.0 : 0.0)
+            .animation(entranceAnimation, value: measured)
             .offset(x: left, y: top)
-            .transition(MotionTokens.popoverTransition(anchor: anchorPoint, reduceMotion: reduceMotion))
+            .transaction { $0.animation = nil }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear {
-            appeared = true
             #if os(macOS)
             let owner = NSApp.keyWindow
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak owner] event in

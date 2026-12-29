@@ -8,7 +8,7 @@ struct StudyMindMapPane<Content: View>: View {
 
     @State private var menu: ToolbarMenu?
 
-    private enum ToolbarMenu {
+    private enum ToolbarMenu: Hashable {
         case share
         case settings
     }
@@ -22,16 +22,19 @@ struct StudyMindMapPane<Content: View>: View {
             content()
         }
         .overlayPreferenceValue(StudyToolbarMenuAnchor.self) { anchor in
-            if let menu, let anchor {
-                GeometryReader { geometry in
-                    InWindowPopoverContainer(
-                        anchorFrame: geometry[anchor],
-                        containerWidth: geometry.size.width,
-                        containerHeight: geometry.size.height,
-                        popoverWidth: StudyToolbarMenu.width,
-                        onDismiss: { self.menu = nil }
-                    ) {
-                        menuContents(menu)
+            TransientOverlay(presented: menu != nil && anchor != nil) {
+                if let menu, let anchor {
+                    GeometryReader { geometry in
+                        InWindowPopoverContainer(
+                            anchorFrame: geometry[anchor],
+                            containerWidth: geometry.size.width,
+                            containerHeight: geometry.size.height,
+                            popoverWidth: StudyToolbarMenu.width,
+                            onDismiss: { self.menu = nil }
+                        ) {
+                            menuContents(menu)
+                        }
+                        .id(menu)
                     }
                 }
             }

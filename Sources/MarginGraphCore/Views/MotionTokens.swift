@@ -2,23 +2,23 @@ import SwiftUI
 
 /// Shared motion presets and Reduce-Motion-aware helpers for macOS and iOS.
 ///
-/// Curves are critically damped (no visible bounce) and kept short (120–280 ms)
+/// Curves are bounded and kept short (120–280 ms)
 /// so frequent study interactions remain immediate and interruptible.
 public enum MotionTokens {
     /// Hover states, subtle badges, search bars, and lightweight fades (120 ms).
     public static let micro: Animation = .easeOut(duration: 0.12)
 
-    /// In-window popovers, floating toolbars, and inline menus (critically damped).
-    public static let popover: Animation = .spring(response: 0.20, dampingFraction: 0.92)
+    /// In-window popovers, floating toolbars, and inline menus. Ease out keeps the clamped frame inside its pane.
+    public static let popover: Animation = .easeOut(duration: 0.16)
 
     /// Quick exit curve for dismissing popovers and transient chrome (160 ms).
     public static let popoverExit: Animation = .easeOut(duration: 0.16)
 
     /// Mind map camera pans, zooms, branch focus, and layer transitions.
-    public static let camera: Animation = .spring(response: 0.28, dampingFraction: 0.90)
+    public static let camera: Animation = .spring(response: 0.28, dampingFraction: 1.0)
 
     /// Structural updates such as fold/unfold, card settle, and list reorder.
-    public static let structure: Animation = .spring(response: 0.26, dampingFraction: 0.90)
+    public static let structure: Animation = .spring(response: 0.26, dampingFraction: 1.0)
 
     /// Lightweight overlay, sidebar, and chrome transitions (never heavy PDFView reflow).
     public static let pane: Animation = .easeInOut(duration: 0.20)
@@ -54,7 +54,11 @@ public enum MotionTokens {
         if let active = animation(token, reduceMotion: reduceMotion, fallback: fallback) {
             return try withAnimation(active, body)
         }
-        return try body()
+        // A surrounding menu transaction must not animate a reduced-motion
+        // action, a restored viewport, or a committed PDF pane resize.
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        return try withTransaction(transaction, body)
     }
 
     /// Computes a clamped anchor point inside a popover card corresponding to its arrow tip.

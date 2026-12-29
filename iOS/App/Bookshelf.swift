@@ -315,6 +315,7 @@ struct Bookshelf: View {
   @State private var share: SharedFile?
   @Binding var shelfMenu: ShelfMenuRequest?
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   private struct LibrarySelection: Identifiable {
     let id = UUID()
     let books: [Document]
@@ -726,18 +727,21 @@ struct Bookshelf: View {
           if wide {
             header(folder, tree: tree, allSelected: allSelected, canSelect: canSelect, toggleAll: toggleAll)
           }
-          if finding {
-            ShelfSearchBar(
-              text: $query,
-              placeholder: "Search all folders and books",
-              focus: $searchFocused,
-              onClose: { finding = false }
-            )
-            .padding(.horizontal, wide ? 24 : 16)
-            .padding(.top, wide ? 0 : 8)
-            .padding(.bottom, 8)
-            .transition(.opacity.combined(with: .move(edge: .top)))
+          ZStack {
+            if finding {
+              ShelfSearchBar(
+                text: $query,
+                placeholder: "Search all folders and books",
+                focus: $searchFocused,
+                onClose: { finding = false }
+              )
+              .padding(.horizontal, wide ? 24 : 16)
+              .padding(.top, wide ? 0 : 8)
+              .padding(.bottom, 8)
+              .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+            }
           }
+          .allowsHitTesting(finding)
         }
         .background(MarginNoteTheme.headerBarBackground)
         .motionAnimation(MotionTokens.micro, value: finding, reduceMotionFallback: MotionTokens.reduceMotionCrossfade)

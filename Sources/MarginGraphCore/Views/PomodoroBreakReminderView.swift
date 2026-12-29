@@ -21,18 +21,21 @@ public struct PomodoroBreakReminderOverlay: ViewModifier {
             .disabled(shouldShow)
             .accessibilityHidden(shouldShow)
             .overlay {
-                if shouldShow {
-                    ZStack {
-                        Color.black.opacity(0.32)
-                            .ignoresSafeArea()
-                            .accessibilityHidden(true)
+                ZStack {
+                    if shouldShow {
+                        ZStack {
+                            Color.black.opacity(0.32)
+                                .ignoresSafeArea()
+                                .accessibilityHidden(true)
 
-                        PomodoroBreakReminderCard(manager: manager)
-                            .padding(16)
+                            PomodoroBreakReminderCard(manager: manager)
+                                .padding(16)
+                        }
+                        .transition(.opacity)
+                        .zIndex(900)
                     }
-                    .transition(.opacity)
-                    .zIndex(900)
                 }
+                .allowsHitTesting(shouldShow)
             }
             .motionAnimation(MotionTokens.pane, value: shouldShow, reduceMotionFallback: MotionTokens.reduceMotionCrossfade)
     }
@@ -119,7 +122,7 @@ public struct PomodoroBreakReminderCard: View {
         .frame(maxWidth: 340)
         .background(MarginNoteTheme.raised, in: RoundedRectangle(cornerRadius: 16))
         .shadow(color: .black.opacity(0.18), radius: 18, y: 6)
-        .animation(.easeInOut(duration: 0.16), value: manager.isOnBreak)
+        .motionAnimation(MotionTokens.micro, value: manager.isOnBreak, reduceMotionFallback: MotionTokens.reduceMotionCrossfade)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityIdentifier("pomodoro.breakReminder")

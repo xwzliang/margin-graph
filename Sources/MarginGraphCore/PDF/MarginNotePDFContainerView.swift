@@ -58,6 +58,7 @@ public struct MarginNotePDFContainerView: View {
     public var onRedoPDFReplacement: ((URL) -> Void)?
     public var onOpenBibliography: (() -> Void)?
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hidesPageNumbers = false
     @State private var captureOCR = false
     @State private var activeTool: MarginNotePDFTool = .hand
@@ -318,13 +319,11 @@ public struct MarginNotePDFContainerView: View {
                         .marginNoteTooltip(bookmarkedPages.contains(currentPageIndex) ? "Remove Bookmark" : "Bookmark")
 
                         Button {
-                            withAnimation(.easeInOut(duration: 0.15)) {
-                                showBookmarksPopover.toggle()
-                                if showBookmarksPopover {
-                                    showTableOfContentsPopover = false
-                                    showTypographyPopover = false
-                                    showMoreOptionsPopover = false
-                                }
+                            showBookmarksPopover.toggle()
+                            if showBookmarksPopover {
+                                showTableOfContentsPopover = false
+                                showTypographyPopover = false
+                                showMoreOptionsPopover = false
                             }
                         } label: {
                             Image(systemName: "chevron.down")
@@ -349,13 +348,11 @@ public struct MarginNotePDFContainerView: View {
                     // Reading Typography (Font Size, Style, Spacing)
                     if manager.isReflowable {
                         Button {
-                            withAnimation(.easeInOut(duration: 0.15)) {
-                                showTypographyPopover.toggle()
-                                if showTypographyPopover {
-                                    showBookmarksPopover = false
-                                    showTableOfContentsPopover = false
-                                    showMoreOptionsPopover = false
-                                }
+                            showTypographyPopover.toggle()
+                            if showTypographyPopover {
+                                showBookmarksPopover = false
+                                showTableOfContentsPopover = false
+                                showMoreOptionsPopover = false
                             }
                         } label: {
                             Image(systemName: "textformat.size")
@@ -383,13 +380,11 @@ public struct MarginNotePDFContainerView: View {
 
                     // Table of Contents button
                     Button {
-                        withAnimation(.easeInOut(duration: 0.15)) {
-                            showTableOfContentsPopover.toggle()
-                            if showTableOfContentsPopover {
-                                showBookmarksPopover = false
-                                showTypographyPopover = false
-                                showMoreOptionsPopover = false
-                            }
+                        showTableOfContentsPopover.toggle()
+                        if showTableOfContentsPopover {
+                            showBookmarksPopover = false
+                            showTypographyPopover = false
+                            showMoreOptionsPopover = false
                         }
                     } label: {
                         Image(systemName: "list.bullet.rectangle")
@@ -437,13 +432,11 @@ public struct MarginNotePDFContainerView: View {
 
                     // Document Options button (In-Window Popover strictly confined within window boundaries)
                     Button {
-                        withAnimation(.easeInOut(duration: 0.15)) {
-                            showMoreOptionsPopover.toggle()
-                            if showMoreOptionsPopover {
-                                showBookmarksPopover = false
-                                showTableOfContentsPopover = false
-                                showTypographyPopover = false
-                            }
+                        showMoreOptionsPopover.toggle()
+                        if showMoreOptionsPopover {
+                            showBookmarksPopover = false
+                            showTableOfContentsPopover = false
+                            showTypographyPopover = false
                         }
                     } label: {
                         Image(systemName: "ellipsis")
@@ -509,26 +502,30 @@ public struct MarginNotePDFContainerView: View {
     @ViewBuilder
     private var pageIndicatorOverlay: some View {
         let trail = history.trail(for: manager)
-        if showsReaderControls && showPageBanner {
-            let totalCount = max(manager.pageCount, totalPageCount)
-            PDFPageBadge(
-                page: currentPageIndex,
-                count: totalCount,
-                trail: trail,
-                step: { forward in
-                    history.step(forward: forward)
-                    triggerPageBanner()
-                },
-                onTapPage: {
-                    goToPageText = "\(currentPageIndex + 1)"
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        showGoToPageDialog = true
+        let showsBadge = showsReaderControls && showPageBanner
+        ZStack {
+            if showsBadge {
+                let totalCount = max(manager.pageCount, totalPageCount)
+                PDFPageBadge(
+                    page: currentPageIndex,
+                    count: totalCount,
+                    trail: trail,
+                    step: { forward in
+                        history.step(forward: forward)
+                        triggerPageBanner()
+                    },
+                    onTapPage: {
+                        goToPageText = "\(currentPageIndex + 1)"
+                        animatePopover {
+                            showGoToPageDialog = true
+                        }
                     }
-                }
-            )
-            .padding(.bottom, 24)
-            .transition(.opacity)
+                )
+                .padding(.bottom, 24)
+                .transition(.opacity)
+            }
         }
+        .allowsHitTesting(showsBadge)
     }
 
     @ViewBuilder
@@ -604,13 +601,11 @@ public struct MarginNotePDFContainerView: View {
                     onDeleteEmphasis: onDeleteEmphasis,
                     onLookUp: { term, localRect in
                         let shifted = localRect.offsetBy(dx: pdfCanvasOrigin.x, dy: pdfCanvasOrigin.y)
-                        withAnimation(.easeInOut(duration: 0.14)) {
-                            showTableOfContentsPopover = false
-                            showBookmarksPopover = false
-                            showTypographyPopover = false
-                            showMoreOptionsPopover = false
-                            lookupRequest = DictionaryLookupRequest(term: term, anchorFrame: shifted)
-                        }
+                        showTableOfContentsPopover = false
+                        showBookmarksPopover = false
+                        showTypographyPopover = false
+                        showMoreOptionsPopover = false
+                        lookupRequest = DictionaryLookupRequest(term: term, anchorFrame: shifted)
                         dismissToolbarToken += 1
                         onSelectCard?(nil)
                     },
@@ -634,297 +629,275 @@ public struct MarginNotePDFContainerView: View {
             .documentChooser()
 
                 // In-Window Popovers (strictly contained within window boundaries)
-                if showTableOfContentsPopover {
-                    InWindowPopoverContainer(
-                        anchorFrame: tocButtonFrame ?? CGRect(x: containerGeometry.size.width - 100, y: 7, width: 24, height: 24),
-                        containerWidth: containerGeometry.size.width,
-                        containerHeight: containerGeometry.size.height,
-                        popoverWidth: 320,
-                        backgroundColor: MarginNoteTheme.documentPaper,
-                        onDismiss: {
-                            withAnimation(.easeInOut(duration: 0.15)) {
-                                showTableOfContentsPopover = false
-                            }
-                        }
-                    ) {
-                        TableOfContentsPopoverView(
-                            items: manager.outline,
-                            currentPageIndex: currentPageIndex,
-                            cards: cards,
-                            totalPageCount: max(manager.pageCount, totalPageCount),
-                            listHeight: min(380, max(44, containerGeometry.size.height - 166)),
-                            pageTopY: history.contentsTopY(on: currentPageIndex),
-                            onSelect: { section in
-                                history.go(to: section)
-                                withAnimation(.easeInOut(duration: 0.15)) {
+                TransientOverlay(presented: showTableOfContentsPopover) {
+                    if showTableOfContentsPopover {
+                        InWindowPopoverContainer(
+                            anchorFrame: tocButtonFrame ?? CGRect(x: containerGeometry.size.width - 100, y: 7, width: 24, height: 24),
+                            containerWidth: containerGeometry.size.width,
+                            containerHeight: containerGeometry.size.height,
+                            popoverWidth: 320,
+                            backgroundColor: MarginNoteTheme.documentPaper,
+                            onDismiss: { showTableOfContentsPopover = false }
+                        ) {
+                            TableOfContentsPopoverView(
+                                items: manager.outline,
+                                currentPageIndex: currentPageIndex,
+                                cards: cards,
+                                totalPageCount: max(manager.pageCount, totalPageCount),
+                                listHeight: min(380, max(44, containerGeometry.size.height - 166)),
+                                pageTopY: history.contentsTopY(on: currentPageIndex),
+                                onSelect: { section in
+                                    history.go(to: section)
                                     showTableOfContentsPopover = false
                                 }
-                            }
-                        )
-                    }
-                    .transition(.opacity)
-                    .zIndex(200)
-                }
-
-                if showBookmarksPopover {
-                    InWindowPopoverContainer(
-                        anchorFrame: bookmarksButtonFrame ?? CGRect(x: containerGeometry.size.width - 60, y: 7, width: 24, height: 24),
-                        containerWidth: containerGeometry.size.width,
-                        containerHeight: containerGeometry.size.height,
-                        popoverWidth: 280,
-                        onDismiss: {
-                            withAnimation(.easeInOut(duration: 0.15)) {
-                                showBookmarksPopover = false
-                            }
+                            )
                         }
-                    ) {
-                        BookmarksPopoverView(
-                            bookmarkedPages: $bookmarkedPages,
-                            listHeight: min(220, max(44, containerGeometry.size.height - 176)),
-                            currentPageIndex: currentPageIndex,
-                            manager: manager,
-                            onJumpToPage: { page in
-                                history.go(to: page)
-                                withAnimation(.easeInOut(duration: 0.15)) {
+                    }
+                }
+                .zIndex(200)
+
+                TransientOverlay(presented: showBookmarksPopover) {
+                    if showBookmarksPopover {
+                        InWindowPopoverContainer(
+                            anchorFrame: bookmarksButtonFrame ?? CGRect(x: containerGeometry.size.width - 60, y: 7, width: 24, height: 24),
+                            containerWidth: containerGeometry.size.width,
+                            containerHeight: containerGeometry.size.height,
+                            popoverWidth: 280,
+                            onDismiss: { showBookmarksPopover = false }
+                        ) {
+                            BookmarksPopoverView(
+                                bookmarkedPages: $bookmarkedPages,
+                                listHeight: min(220, max(44, containerGeometry.size.height - 176)),
+                                currentPageIndex: currentPageIndex,
+                                manager: manager,
+                                onJumpToPage: { page in
+                                    history.go(to: page)
                                     showBookmarksPopover = false
+                                },
+                                onToggleBookmark: { page, isBookmarked in
+                                    onToggleBookmark?(page, isBookmarked)
+                                },
+                                onDeleteBookmark: { page in
+                                    onToggleBookmark?(page, false)
                                 }
-                            },
-                            onToggleBookmark: { page, isBookmarked in
-                                onToggleBookmark?(page, isBookmarked)
-                            },
-                            onDeleteBookmark: { page in
-                                onToggleBookmark?(page, false)
-                            }
-                        )
-                    }
-                    .transition(.opacity)
-                    .zIndex(200)
-                }
-
-                if showTypographyPopover {
-                    InWindowPopoverContainer(
-                        anchorFrame: typographyButtonFrame ?? CGRect(x: containerGeometry.size.width - 40, y: 7, width: 24, height: 24),
-                        containerWidth: containerGeometry.size.width,
-                        containerHeight: containerGeometry.size.height,
-                        popoverWidth: 280,
-                        onDismiss: {
-                            withAnimation(.easeInOut(duration: 0.15)) {
-                                showTypographyPopover = false
-                            }
+                            )
                         }
-                    ) {
-                        TypographySettingsPopoverView(
-                            documentMD5: manager.md5,
-                            onApply: { options in
-                                onUpdateTypography?(options)
-                            }
-                        )
                     }
-                    .transition(.opacity)
-                    .zIndex(200)
                 }
+                .zIndex(200)
 
-                if showMoreOptionsPopover {
-                    InWindowPopoverContainer(
-                        anchorFrame: moreOptionsButtonFrame ?? CGRect(x: containerGeometry.size.width - 36, y: 7, width: 24, height: 24),
-                        containerWidth: containerGeometry.size.width,
-                        containerHeight: containerGeometry.size.height,
-                        popoverWidth: DocumentOptionsMenuView.width,
-                        onDismiss: {
-                            withAnimation(.easeInOut(duration: 0.15)) {
-                                showMoreOptionsPopover = false
-                            }
+                TransientOverlay(presented: showTypographyPopover) {
+                    if showTypographyPopover {
+                        InWindowPopoverContainer(
+                            anchorFrame: typographyButtonFrame ?? CGRect(x: containerGeometry.size.width - 40, y: 7, width: 24, height: 24),
+                            containerWidth: containerGeometry.size.width,
+                            containerHeight: containerGeometry.size.height,
+                            popoverWidth: 280,
+                            onDismiss: { showTypographyPopover = false }
+                        ) {
+                            TypographySettingsPopoverView(
+                                documentMD5: manager.md5,
+                                onApply: { options in
+                                    onUpdateTypography?(options)
+                                }
+                            )
                         }
-                    ) {
-                        DocumentOptionsMenuView(
-                            isReflowable: manager.isReflowable,
-                            displayMode: displayMode,
-                            onSelectDisplayMode: { mode in
-                                displayMode = mode
-                                withAnimation(.easeInOut(duration: 0.15)) {
+                    }
+                }
+                .zIndex(200)
+
+                TransientOverlay(presented: showMoreOptionsPopover) {
+                    if showMoreOptionsPopover {
+                        InWindowPopoverContainer(
+                            anchorFrame: moreOptionsButtonFrame ?? CGRect(x: containerGeometry.size.width - 36, y: 7, width: 24, height: 24),
+                            containerWidth: containerGeometry.size.width,
+                            containerHeight: containerGeometry.size.height,
+                            popoverWidth: DocumentOptionsMenuView.width,
+                            onDismiss: { showMoreOptionsPopover = false }
+                        ) {
+                            DocumentOptionsMenuView(
+                                isReflowable: manager.isReflowable,
+                                displayMode: displayMode,
+                                onSelectDisplayMode: { mode in
+                                    displayMode = mode
                                     showMoreOptionsPopover = false
-                                }
-                            },
-                            onOpenReadingAppearance: {
-                                withAnimation(.easeInOut(duration: 0.15)) {
+                                },
+                                onOpenReadingAppearance: {
                                     showMoreOptionsPopover = false
                                     showBookmarksPopover = false
                                     showTableOfContentsPopover = false
                                     showTypographyPopover = true
-                                }
-                            },
-                            captureOCR: captureOCR,
-                            onCaptureOCR: {
-                                captureOCR.toggle()
-                                activeTool = captureOCR ? .marquee : .hand
-                                showMoreOptionsPopover = false
-                            },
-                            onExportPDF: manager.isReflowable ? nil : {
-                                showMoreOptionsPopover = false
-                                exportPDF = true
-                            },
-                            onImportHighlights: onImportHighlights.map { fn in
-                                {
-                                    withAnimation(.easeInOut(duration: 0.15)) {
-                                        showMoreOptionsPopover = false
-                                    }
-                                    fn()
-                                }
-                            },
-                            onReplacePDF: onReplacePDF.map { replace in
-                                {
-                                    withAnimation(.easeInOut(duration: 0.15)) {
-                                        showMoreOptionsPopover = false
-                                    }
-                                    DispatchQueue.main.async { replace() }
-                                }
-                            },
-                            onRestorePreviousPDF: pdfHistoryAction(at: \PDFDocumentReplacement.History.previous, perform: onRestorePreviousPDF),
-                            onRedoPDFReplacement: pdfHistoryAction(at: \PDFDocumentReplacement.History.next, perform: onRedoPDFReplacement),
-                            currentViewMode: currentViewMode,
-                            onSelectViewMode: onSelectViewMode.map { select in
-                                { mode in
+                                },
+                                captureOCR: captureOCR,
+                                onCaptureOCR: {
+                                    captureOCR.toggle()
+                                    activeTool = captureOCR ? .marquee : .hand
                                     showMoreOptionsPopover = false
-                                    select(mode)
-                                }
-                            },
-                            showsDocumentTabs: isDocumentTabBarVisible,
-                            onToggleDocumentTabs: onToggleDocumentTabBar.map { toggle in
-                                {
-                                    withAnimation(.easeInOut(duration: 0.15)) {
+                                },
+                                onExportPDF: manager.isReflowable ? nil : {
+                                    showMoreOptionsPopover = false
+                                    exportPDF = true
+                                },
+                                onImportHighlights: onImportHighlights.map { fn in
+                                    {
                                         showMoreOptionsPopover = false
+                                        fn()
                                     }
-                                    toggle()
+                                },
+                                onReplacePDF: onReplacePDF.map { replace in
+                                    {
+                                        showMoreOptionsPopover = false
+                                        DispatchQueue.main.async { replace() }
+                                    }
+                                },
+                                onRestorePreviousPDF: pdfHistoryAction(at: \PDFDocumentReplacement.History.previous, perform: onRestorePreviousPDF),
+                                onRedoPDFReplacement: pdfHistoryAction(at: \PDFDocumentReplacement.History.next, perform: onRedoPDFReplacement),
+                                currentViewMode: currentViewMode,
+                                onSelectViewMode: onSelectViewMode.map { select in
+                                    { mode in
+                                        showMoreOptionsPopover = false
+                                        select(mode)
+                                    }
+                                },
+                                showsDocumentTabs: isDocumentTabBarVisible,
+                                onToggleDocumentTabs: onToggleDocumentTabBar.map { toggle in
+                                    {
+                                        showMoreOptionsPopover = false
+                                        toggle()
+                                    }
                                 }
-                            }
-                        )
-                        .task(id: manager.url) {
-                            pdfReplacementHistory = nil
-                            let current = manager.url
-                            if let history = await onFindPDFReplacementHistory?(), !Task.isCancelled {
-                                pdfReplacementHistory = (current, history)
+                            )
+                            .task(id: manager.url) {
+                                pdfReplacementHistory = nil
+                                let current = manager.url
+                                if let history = await onFindPDFReplacementHistory?(), !Task.isCancelled {
+                                    pdfReplacementHistory = (current, history)
+                                }
                             }
                         }
                     }
-                    .transition(.opacity)
-                    .zIndex(200)
                 }
+                .zIndex(200)
 
-                if let lookup = lookupRequest {
-                    InWindowPopoverContainer(
-                        anchorFrame: lookup.anchorFrame,
-                        containerWidth: containerGeometry.size.width,
-                        containerHeight: containerGeometry.size.height,
-                        popoverWidth: 340,
-                        onDismiss: dismissLookupAndToolbar
-                    ) {
-                        DictionaryLookupPopoverView(
-                            term: lookup.term,
-                            maxBodyHeight: max(120, min(340, containerGeometry.size.height - 180)),
-                            onOpenSettings: {
-                                lookupRequest = nil
-                                showDictionarySettings = true
-                            },
-                            onClose: dismissLookupAndToolbar,
-                            onSearchWeb: { query in
-                                lookupRequest = nil
-                                if let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-                                   let url = URL(string: "https://www.google.com/search?q=\(encoded)") {
-                                    NSWorkspace.shared.open(url)
+                TransientOverlay(presented: lookupRequest != nil) {
+                    if let lookup = lookupRequest {
+                        InWindowPopoverContainer(
+                            anchorFrame: lookup.anchorFrame,
+                            containerWidth: containerGeometry.size.width,
+                            containerHeight: containerGeometry.size.height,
+                            popoverWidth: 340,
+                            onDismiss: dismissLookupAndToolbar
+                        ) {
+                            DictionaryLookupPopoverView(
+                                term: lookup.term,
+                                maxBodyHeight: max(120, min(340, containerGeometry.size.height - 180)),
+                                onOpenSettings: {
+                                    lookupRequest = nil
+                                    showDictionarySettings = true
+                                },
+                                onClose: dismissLookupAndToolbar,
+                                onSearchWeb: { query in
+                                    lookupRequest = nil
+                                    if let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                                       let url = URL(string: "https://www.google.com/search?q=\(encoded)") {
+                                        NSWorkspace.shared.open(url)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+                .zIndex(210)
+
+                ZStack(alignment: .bottom) {
+                    if showGoToPageDialog {
+                        let totalCount = max(manager.pageCount, totalPageCount)
+                        Color.black.opacity(0.12)
+                            .ignoresSafeArea()
+                            .onTapGesture {
+                                animatePopover(dismissing: true) {
+                                    showGoToPageDialog = false
                                 }
                             }
-                        )
-                    }
-                    .transition(.opacity)
-                    .zIndex(210)
-                }
 
-                if showGoToPageDialog {
-                    let totalCount = max(manager.pageCount, totalPageCount)
-                    Color.black.opacity(0.12)
-                        .ignoresSafeArea()
-                        .onTapGesture {
-                            withAnimation(.easeInOut(duration: 0.15)) {
-                                showGoToPageDialog = false
-                            }
-                        }
+                        HStack(spacing: 8) {
+                            Text("Go to Page:")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Color.primary)
 
-                    HStack(spacing: 8) {
-                        Text("Go to Page:")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(Color.primary)
-
-                        FocusableSearchField(
-                            text: $goToPageText,
-                            placeholder: "1 - \(totalCount)",
-                            onSubmit: {
-                                if let index = PDFPageBadge.destination(goToPageText, count: totalCount) {
-                                    history.go(to: index)
-                                    triggerPageBanner()
-                                    withAnimation(.easeInOut(duration: 0.15)) {
+                            FocusableSearchField(
+                                text: $goToPageText,
+                                placeholder: "1 - \(totalCount)",
+                                onSubmit: {
+                                    if let index = PDFPageBadge.destination(goToPageText, count: totalCount) {
+                                        history.go(to: index)
+                                        triggerPageBanner()
+                                        animatePopover(dismissing: true) {
+                                            showGoToPageDialog = false
+                                        }
+                                    }
+                                },
+                                onCancel: {
+                                    animatePopover(dismissing: true) {
                                         showGoToPageDialog = false
                                     }
                                 }
-                            },
-                            onCancel: {
-                                withAnimation(.easeInOut(duration: 0.15)) {
-                                    showGoToPageDialog = false
-                                }
-                            }
-                        )
-                        .frame(width: 65, height: 22)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(MarginNoteTheme.control, in: RoundedRectangle(cornerRadius: 4))
-                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(MarginNoteTheme.separatorColor, lineWidth: 0.75))
+                            )
+                            .frame(width: 65, height: 22)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(MarginNoteTheme.control, in: RoundedRectangle(cornerRadius: 4))
+                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(MarginNoteTheme.separatorColor, lineWidth: 0.75))
 
-                        Text("/ \(totalCount)")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(Color.secondary)
-
-                        Button("Go") {
-                            if let index = PDFPageBadge.destination(goToPageText, count: totalCount) {
-                                history.go(to: index)
-                                triggerPageBanner()
-                                withAnimation(.easeInOut(duration: 0.15)) {
-                                    showGoToPageDialog = false
-                                }
-                            }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.15)) {
-                                showGoToPageDialog = false
-                            }
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 10, weight: .bold))
+                            Text("/ \(totalCount)")
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(Color.secondary)
-                                .frame(width: 18, height: 18)
+
+                            Button("Go") {
+                                if let index = PDFPageBadge.destination(goToPageText, count: totalCount) {
+                                    history.go(to: index)
+                                    triggerPageBanner()
+                                    animatePopover(dismissing: true) {
+                                        showGoToPageDialog = false
+                                    }
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+
+                            Button {
+                                animatePopover(dismissing: true) {
+                                    showGoToPageDialog = false
+                                }
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(Color.secondary)
+                                    .frame(width: 18, height: 18)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8)
+                                .fill(MarginNoteTheme.control)
+                                .shadow(color: Color.black.opacity(0.20), radius: 8, y: 3)
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.black.opacity(0.12), lineWidth: 0.8))
+                        )
+                        .padding(.bottom, 36)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.96).combined(with: .opacity))
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(MarginNoteTheme.control)
-                            .shadow(color: Color.black.opacity(0.20), radius: 8, y: 3)
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.black.opacity(0.12), lineWidth: 0.8))
-                    )
-                    .padding(.bottom, 36)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .zIndex(300)
-                    .transition(.scale(scale: 0.95).combined(with: .opacity))
                 }
+                .allowsHitTesting(showGoToPageDialog)
+                .zIndex(300)
             }
             .coordinateSpace(name: "PDFContainerSpace")
             .onKeyPress { press in
                 if press.modifiers.contains(.command) && (press.characters == "g" || press.characters == "G") {
                     goToPageText = "\(currentPageIndex + 1)"
-                    withAnimation(.easeInOut(duration: 0.15)) {
+                    animatePopover {
                         showGoToPageDialog = true
                     }
                     return .handled
@@ -984,7 +957,7 @@ public struct MarginNotePDFContainerView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .marginGraphGoToPage)) { _ in
             goToPageText = "\(currentPageIndex + 1)"
-            withAnimation(.easeInOut(duration: 0.15)) {
+            animatePopover {
                 showGoToPageDialog = true
             }
         }
@@ -994,23 +967,28 @@ public struct MarginNotePDFContainerView: View {
         }
     }
 
+    private func animatePopover(dismissing: Bool = false, _ body: () -> Void) {
+        MotionTokens.withMotion(
+            dismissing ? MotionTokens.popoverExit : MotionTokens.popover,
+            reduceMotion: reduceMotion,
+            fallback: MotionTokens.reduceMotionCrossfade,
+            body
+        )
+    }
+
     private func pdfHistoryAction(
         at path: KeyPath<PDFDocumentReplacement.History, URL?>, perform: ((URL) -> Void)?
     ) -> (() -> Void)? {
         guard let pdfReplacementHistory, pdfReplacementHistory.current == manager.url,
               let destination = pdfReplacementHistory.history[keyPath: path], let perform else { return nil }
         return {
-            withAnimation(.easeInOut(duration: 0.15)) {
-                showMoreOptionsPopover = false
-            }
+            showMoreOptionsPopover = false
             DispatchQueue.main.async { perform(destination) }
         }
     }
 
     private func dismissLookupAndToolbar() {
-        withAnimation(.easeInOut(duration: 0.12)) {
-            lookupRequest = nil
-        }
+        lookupRequest = nil
         dismissToolbarToken += 1
         onSelectCard?(nil)
     }
@@ -1021,14 +999,24 @@ public struct MarginNotePDFContainerView: View {
             showPageBanner = false
             return
         }
-        withAnimation(.easeIn(duration: 0.15)) {
-            showPageBanner = true
+        if !showPageBanner {
+            MotionTokens.withMotion(
+                MotionTokens.micro,
+                reduceMotion: reduceMotion,
+                fallback: MotionTokens.reduceMotionCrossfade
+            ) {
+                showPageBanner = true
+            }
         }
         hideBannerTask?.cancel()
         hideBannerTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             if !Task.isCancelled {
-                withAnimation(.easeOut(duration: 0.3)) {
+                MotionTokens.withMotion(
+                    MotionTokens.popoverExit,
+                    reduceMotion: reduceMotion,
+                    fallback: MotionTokens.reduceMotionCrossfade
+                ) {
                     showPageBanner = false
                 }
             }

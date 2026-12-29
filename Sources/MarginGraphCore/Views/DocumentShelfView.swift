@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import PDFKit
 
-private enum ShelfMenu: Equatable {
+private enum ShelfMenu: Equatable, Hashable {
     case selection, folders, currentFolder
     case document(UUID)
     case folder(UUID)
@@ -80,6 +80,7 @@ public struct DocumentShelfView: View {
     @State private var folderToDelete: DocumentFolder? = nil
     @State private var documentToDelete: Document? = nil
     @Environment(\.marginCloud) private var cloud
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var isSearchFieldFocused: Bool
 
     public init(
@@ -357,10 +358,13 @@ public struct DocumentShelfView: View {
                 VStack(spacing: 0) {
                     headerBar
 
-                    if isSearchPresented {
-                        searchBar
-                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    ZStack {
+                        if isSearchPresented {
+                            searchBar
+                                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+                        }
                     }
+                    .allowsHitTesting(isSearchPresented)
                 }
                 .background(MarginNoteTheme.headerBarBackground)
                 .motionAnimation(MotionTokens.micro, value: isSearchPresented, reduceMotionFallback: MotionTokens.reduceMotionCrossfade)
@@ -446,39 +450,46 @@ public struct DocumentShelfView: View {
             }
 
             // Floating Selection Toolbar
-            if isSelectionMode && totalSelectedCount > 0 {
-                selectionFloatingToolbar
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            let showsSelectionToolbar = isSelectionMode && totalSelectedCount > 0
+            ZStack {
+                if showsSelectionToolbar {
+                    selectionFloatingToolbar
+                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                }
             }
+            .allowsHitTesting(showsSelectionToolbar)
         }
         .background(MarginNoteTheme.shelfBackground)
         .overlay(ShelfDropOutline(targeted: isDropTargeted))
         .overlayPreferenceValue(ShelfMenuAnchor.self) { anchor in
-            if let shelfMenu, let anchor {
-                GeometryReader { geometry in
-                    InWindowPopoverContainer(
-                        anchorFrame: geometry[anchor],
-                        containerWidth: geometry.size.width,
-                        containerHeight: geometry.size.height,
-                        popoverWidth: shelfMenu.width,
-                        onDismiss: { self.shelfMenu = nil }
-                    ) {
-                        switch shelfMenu {
-                        case .folders:
-                            folderPicker
-                        case .currentFolder:
-                            if let currentFolder { folderOptions(currentFolder) }
-                        case .selection:
-                            selectionMoveMenu
-                        case .folder(let id):
-                            if let folder = folders.first(where: { $0.id == id }) {
-                                folderCard(folder).actionMenu(bookCount: collectDocuments(in: id).count)
-                            }
-                        case .document(let id):
-                            if let document = documents.first(where: { $0.id == id }) {
-                                documentActions(for: document)
+            TransientOverlay(presented: shelfMenu != nil && anchor != nil) {
+                if let shelfMenu, let anchor {
+                    GeometryReader { geometry in
+                        InWindowPopoverContainer(
+                            anchorFrame: geometry[anchor],
+                            containerWidth: geometry.size.width,
+                            containerHeight: geometry.size.height,
+                            popoverWidth: shelfMenu.width,
+                            onDismiss: { self.shelfMenu = nil }
+                        ) {
+                            switch shelfMenu {
+                            case .folders:
+                                folderPicker
+                            case .currentFolder:
+                                if let currentFolder { folderOptions(currentFolder) }
+                            case .selection:
+                                selectionMoveMenu
+                            case .folder(let id):
+                                if let folder = folders.first(where: { $0.id == id }) {
+                                    folderCard(folder).actionMenu(bookCount: collectDocuments(in: id).count)
+                                }
+                            case .document(let id):
+                                if let document = documents.first(where: { $0.id == id }) {
+                                    documentActions(for: document)
+                                }
                             }
                         }
+                        .id(shelfMenu)
                     }
                 }
             }
@@ -844,7 +855,11 @@ public struct DocumentShelfView: View {
                 list: $isListMode,
                 selecting: isSelectionMode,
                 onToggleSelecting: {
-                    withAnimation(.easeInOut(duration: 0.15)) {
+                    MotionTokens.withMotion(
+                        isSelectionMode ? MotionTokens.popoverExit : MotionTokens.micro,
+                        reduceMotion: reduceMotion,
+                        fallback: MotionTokens.reduceMotionCrossfade
+                    ) {
                         isSelectionMode.toggle()
                         if !isSelectionMode {
                             selectedDocumentIDs.removeAll()
@@ -855,7 +870,11 @@ public struct DocumentShelfView: View {
                 allSelected: isAllSelected,
                 canSelectAll: !sortedDocuments.isEmpty || !sortedFolders.isEmpty,
                 onToggleSelectAll: {
-                    withAnimation(.easeInOut(duration: 0.12)) {
+                    MotionTokens.withMotion(
+                        MotionTokens.micro,
+                        reduceMotion: reduceMotion,
+                        fallback: MotionTokens.reduceMotionCrossfade
+                    ) {
                         if isAllSelected {
                             selectedDocumentIDs.removeAll()
                             selectedFolderIDs.removeAll()
@@ -1012,7 +1031,11 @@ public struct DocumentShelfView: View {
                     let folderIDs = selectedFolderIDs.map { CloudID(.folder, $0) }
                     let allIDs = docIDs + folderIDs
                     cloud.quickSyncMany(allIDs)
-                    withAnimation(.easeInOut(duration: 0.15)) {
+                    MotionTokens.withMotion(
+                        MotionTokens.popoverExit,
+                        reduceMotion: reduceMotion,
+                        fallback: MotionTokens.reduceMotionCrossfade
+                    ) {
                         shelfMenu = nil
                         selectedDocumentIDs.removeAll()
                         selectedFolderIDs.removeAll()
@@ -1075,7 +1098,11 @@ public struct DocumentShelfView: View {
 
             // 4. Cancel Button
             Button {
-                withAnimation(.easeInOut(duration: 0.15)) {
+                MotionTokens.withMotion(
+                    MotionTokens.popoverExit,
+                    reduceMotion: reduceMotion,
+                    fallback: MotionTokens.reduceMotionCrossfade
+                ) {
                     shelfMenu = nil
                     selectedDocumentIDs.removeAll()
                     selectedFolderIDs.removeAll()
@@ -1395,6 +1422,7 @@ public struct DocumentActionCardView: View {
 
     @State private var hoveredItem: String? = nil
     @State private var showingMoveDestinations: Bool = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var hierarchicallySortedFolders: [DocumentFolder] {
         var result: [DocumentFolder] = []
@@ -1448,7 +1476,7 @@ public struct DocumentActionCardView: View {
             if showingMoveDestinations {
                 // Back button
                 Button {
-                    withAnimation(.easeInOut(duration: 0.12)) {
+                    MotionTokens.withMotion(MotionTokens.micro, reduceMotion: reduceMotion) {
                         showingMoveDestinations = false
                     }
                 } label: {
@@ -1547,7 +1575,11 @@ public struct DocumentActionCardView: View {
             } else {
                 ShelfItemActions(
                     folder: false, canStudy: true, study: onAddToStudy,
-                    move: { withAnimation(.easeInOut(duration: 0.12)) { showingMoveDestinations = true } },
+                    move: {
+                        MotionTokens.withMotion(MotionTokens.micro, reduceMotion: reduceMotion) {
+                            showingMoveDestinations = true
+                        }
+                    },
                     library: onMoveToLibrary, rename: { onRename?() }, highlights: onImportHighlights,
                     export: onExportMarginPkg, delete: onDelete
                 )
@@ -1570,6 +1602,7 @@ public struct FolderActionCardView: View {
 
     @State private var hoveredItem: String? = nil
     @State private var showingMoveDestinations: Bool = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
         folder: DocumentFolder,
@@ -1632,7 +1665,7 @@ public struct FolderActionCardView: View {
             if showingMoveDestinations {
                 // Back button
                 Button {
-                    withAnimation(.easeInOut(duration: 0.12)) {
+                    MotionTokens.withMotion(MotionTokens.micro, reduceMotion: reduceMotion) {
                         showingMoveDestinations = false
                     }
                 } label: {
@@ -1733,7 +1766,11 @@ public struct FolderActionCardView: View {
             } else {
                 ShelfItemActions(
                     folder: true, canStudy: itemCount > 0, study: onAddToStudy,
-                    move: { withAnimation(.easeInOut(duration: 0.12)) { showingMoveDestinations = true } },
+                    move: {
+                        MotionTokens.withMotion(MotionTokens.micro, reduceMotion: reduceMotion) {
+                            showingMoveDestinations = true
+                        }
+                    },
                     library: nil, rename: onRename, highlights: nil,
                     export: onExportMarginPkg, delete: onDelete
                 )

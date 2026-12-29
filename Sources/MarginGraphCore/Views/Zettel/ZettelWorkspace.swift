@@ -50,6 +50,7 @@ public struct ZettelWorkspace: View {
     private let mirrorButton: ((Bool) -> AnyView)?
     private let mirrorBanner: (() -> AnyView)?
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var showingGraph: Bool {
         get { store.showingGraph }
         nonmutating set { store.showingGraph = newValue }
@@ -84,10 +85,13 @@ public struct ZettelWorkspace: View {
                 if !compact || store.draft == nil || isSearchPresented || searchFocused || browsing {
                     VStack(spacing: 0) {
                         header(compact: compact, width: width)
-                        if isSearchPresented {
-                            searchBar(compact: compact)
-                                .transition(.opacity.combined(with: .move(edge: .top)))
+                        ZStack {
+                            if isSearchPresented {
+                                searchBar(compact: compact)
+                                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+                            }
                         }
+                        .allowsHitTesting(isSearchPresented)
                     }
                     .background(MarginNoteTheme.headerBarBackground.ignoresSafeArea(edges: .top))
                     .motionAnimation(MotionTokens.micro, value: isSearchPresented, reduceMotionFallback: MotionTokens.reduceMotionCrossfade)
@@ -386,7 +390,7 @@ public struct ZettelWorkspace: View {
                 .frame(height: 28)
                 #endif
         }
-        .animation(.easeOut(duration: 0.16), value: store.mode)
+        .motionAnimation(MotionTokens.micro, value: store.mode)
 
         return Group {
             if stacked {

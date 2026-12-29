@@ -16,6 +16,7 @@ struct PageNavigator: View {
   @State private var banner = true
   @State private var activity = 0
   @AccessibilityFocusState private var badgeFocused: Bool
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private func revealBadge() {
     guard showsControls else {
@@ -31,13 +32,16 @@ struct PageNavigator: View {
       ZStack(alignment: .bottom) {
         let hasHistory = pages.trail.canGoBack || pages.trail.canGoForward
         let visible = showsControls && (banner || badgeFocused || hasHistory) && !showingPassage && !jumping
-        if visible {
-          PDFPageBadge(page: pages.page, count: count, trail: pages.trail, step: step,
-                       onTapPage: { jumping = true })
-            .accessibilityFocused($badgeFocused)
-            .padding(.bottom, 15)
-            .transition(.opacity)
+        ZStack {
+          if visible {
+            PDFPageBadge(page: pages.page, count: count, trail: pages.trail, step: step,
+                         onTapPage: { jumping = true })
+              .accessibilityFocused($badgeFocused)
+              .padding(.bottom, 15)
+              .transition(.opacity)
+          }
         }
+        .allowsHitTesting(visible)
 
         if jumping {
           Color.black.opacity(0.12).onTapGesture { jumping = false }.accessibilityHidden(true)
@@ -73,7 +77,11 @@ struct PageNavigator: View {
     .task(id: activity) {
       guard showsControls else { banner = false; return }
       do { try await Task.sleep(for: .seconds(3)) } catch { return }
-      withAnimation(.easeOut(duration: 0.3)) { banner = false }
+      MotionTokens.withMotion(
+        MotionTokens.popoverExit,
+        reduceMotion: reduceMotion,
+        fallback: MotionTokens.reduceMotionCrossfade
+      ) { banner = false }
     }
     .onChange(of: showsControls, initial: true) { _, shown in
       if shown { revealBadge() } else { banner = false }

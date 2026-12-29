@@ -1179,6 +1179,7 @@ struct Shelf: View {
   }
 
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private func importLibrary(_ type: Selection) {
     managingLibraries = false
@@ -1281,7 +1282,11 @@ struct Shelf: View {
     let layout = wide ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
     return layout {
       Button {
-        withAnimation(.easeInOut(duration: 0.15)) {
+        MotionTokens.withMotion(
+          MotionTokens.micro,
+          reduceMotion: reduceMotion,
+          fallback: MotionTokens.reduceMotionCrossfade
+        ) {
           searchingShelf.toggle()
         }
       } label: {
@@ -1638,8 +1643,10 @@ struct Shelf: View {
     .notebookMenu($notebookMenu)
     .shelfPopup($reviewMenu, identifier: "review.actions") { $0.content }
     .overlayPreferenceValue(ShelfMenuAnchor.self) { anchor in
-      if let shelfMenu {
-        ShelfActionPanel(request: shelfMenu, anchor: anchor, close: closeShelfMenu)
+      TransientOverlay(presented: shelfMenu != nil) {
+        if let shelfMenu {
+          ShelfActionPanel(request: shelfMenu, anchor: anchor, close: closeShelfMenu)
+        }
       }
     }
     .overlay {

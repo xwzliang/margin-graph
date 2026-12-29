@@ -18,11 +18,34 @@ final class MotionTokensTests: XCTestCase {
     func testAnimationResolutionHonorsReduceMotion() {
         XCTAssertNotNil(MotionTokens.animation(MotionTokens.camera, reduceMotion: false))
         XCTAssertNil(MotionTokens.animation(MotionTokens.camera, reduceMotion: true))
+        XCTAssertNil(MotionTokens.animation(MotionTokens.structure, reduceMotion: true))
         XCTAssertNotNil(MotionTokens.animation(
             MotionTokens.popover,
             reduceMotion: true,
             fallback: MotionTokens.reduceMotionCrossfade
         ))
+    }
+
+    func testWithMotionReturnsValueAndPropagatesErrorsAcrossReduceMotionModes() {
+        struct SampleError: Error, Equatable {}
+
+        XCTAssertEqual(MotionTokens.withMotion(MotionTokens.camera, reduceMotion: false) { 7 }, 7)
+        XCTAssertEqual(MotionTokens.withMotion(MotionTokens.structure, reduceMotion: true) { 9 }, 9)
+        XCTAssertEqual(
+            MotionTokens.withMotion(
+                MotionTokens.popover,
+                reduceMotion: true,
+                fallback: MotionTokens.reduceMotionCrossfade
+            ) { 11 },
+            11
+        )
+        XCTAssertThrowsError(
+            try MotionTokens.withMotion(MotionTokens.structure, reduceMotion: true) {
+                throw SampleError()
+            }
+        ) { error in
+            XCTAssertEqual(error as? SampleError, SampleError())
+        }
     }
 
     func testPopoverAnchorUnitPointClampsWithinUnitBounds() {
@@ -41,5 +64,9 @@ final class MotionTokensTests: XCTestCase {
         let zeroWidth = MotionTokens.popoverAnchorUnitPoint(arrowX: 10, width: 0, pointsDown: true)
         XCTAssertEqual(zeroWidth.x, 1, accuracy: 0.0001)
         XCTAssertEqual(zeroWidth.y, 1, accuracy: 0.0001)
+
+        let negativeWidth = MotionTokens.popoverAnchorUnitPoint(arrowX: 10, width: -50, pointsDown: false)
+        XCTAssertEqual(negativeWidth.x, 1, accuracy: 0.0001)
+        XCTAssertEqual(negativeWidth.y, 0, accuracy: 0.0001)
     }
 }

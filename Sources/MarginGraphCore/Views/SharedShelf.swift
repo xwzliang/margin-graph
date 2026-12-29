@@ -799,7 +799,6 @@ struct ShelfDeckCover: View {
 private struct CoverHover: ViewModifier {
     let radius: CGFloat
     @State private var hovering = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
@@ -809,7 +808,7 @@ private struct CoverHover: ViewModifier {
                     .allowsHitTesting(false)
             }
             .shadow(color: .black.opacity(hovering ? 0.13 : 0), radius: 6, y: 4)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovering)
+            .motionAnimation(MotionTokens.micro, value: hovering)
             .onHover { hovering = $0 }
             .onDisappear { hovering = false }
     }
@@ -928,6 +927,7 @@ public struct ShelfToolbarPill: View {
 /// on macOS and iOS: neutral grey fill, subtle accent focus border, clear-text button, always-visible `×` close button,
 /// auto-focus on appear, and Escape dismissal.
 public struct ShelfSearchBar<Trailing: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var text: String
     let placeholder: String
     let accessibilityLabel: String
@@ -957,7 +957,11 @@ public struct ShelfSearchBar<Trailing: View>: View {
     private func close() {
         text = ""
         focus.wrappedValue = false
-        withAnimation(.easeInOut(duration: 0.15)) {
+        MotionTokens.withMotion(
+            MotionTokens.micro,
+            reduceMotion: reduceMotion,
+            fallback: MotionTokens.reduceMotionCrossfade
+        ) {
             onClose()
         }
     }
@@ -1120,25 +1124,62 @@ public enum ShelfLayout {
     #endif
 }
 
+/// Permanently mounted host for transient overlays.
+/// Insertion is un-animated so `InWindowPopoverContainer` owns its entrance,
+/// while dismissal drops interaction immediately and fades out with `popoverExit`.
+public struct TransientOverlay<Content: View>: View {
+    public let presented: Bool
+    private let content: () -> Content
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init(presented: Bool, @ViewBuilder content: @escaping () -> Content) {
+        self.presented = presented
+        self.content = content
+    }
+
+    public var body: some View {
+        ZStack(alignment: .topLeading) {
+            if presented {
+                content()
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .allowsHitTesting(presented)
+        .accessibilityHidden(!presented)
+        .animation(
+            presented ? nil : MotionTokens.animation(
+                MotionTokens.popoverExit,
+                reduceMotion: reduceMotion,
+                fallback: MotionTokens.reduceMotionCrossfade
+            ),
+            value: presented
+        )
+    }
+}
+
 extension View {
     func shelfPopup<Request, Content: View>(_ menu: Binding<Request?>, identifier: String,
                                             @ViewBuilder content: @escaping (Request) -> Content) -> some View {
         overlayPreferenceValue(ShelfMenuAnchor.self) { anchor in
-            if let request = menu.wrappedValue {
-                GeometryReader { proxy in
-                    let size = proxy.size
-                    let fallback = CGRect(x: (size.width - 44) / 2, y: 0, width: 44, height: 44)
-                    InWindowPopoverContainer(anchorFrame: anchor.map { proxy[$0] } ?? fallback,
-                                             containerWidth: size.width, containerHeight: size.height,
-                                             popoverWidth: 170, shelfStyle: true,
-                                             onDismiss: { menu.wrappedValue = nil }) {
-                        #if os(iOS)
-                        MenuScroll(availableHeight: max(0, size.height - 32), identifier: identifier) {
+            TransientOverlay(presented: menu.wrappedValue != nil) {
+                if let request = menu.wrappedValue {
+                    GeometryReader { proxy in
+                        let size = proxy.size
+                        let fallback = CGRect(x: (size.width - 44) / 2, y: 0, width: 44, height: 44)
+                        InWindowPopoverContainer(anchorFrame: anchor.map { proxy[$0] } ?? fallback,
+                                                 containerWidth: size.width, containerHeight: size.height,
+                                                 popoverWidth: 170, shelfStyle: true,
+                                                 onDismiss: { menu.wrappedValue = nil }) {
+                            #if os(iOS)
+                            MenuScroll(availableHeight: max(0, size.height - 32), identifier: identifier) {
+                                content(request)
+                            }
+                            #else
                             content(request)
+                            #endif
                         }
-                        #else
-                        content(request)
-                        #endif
                     }
                 }
             }
@@ -1325,6 +1366,7 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
     @ViewBuilder let batch: () -> Batch
     @ViewBuilder let tools: () -> Tools
     @State private var availableWidth: CGFloat = 900
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func header(inlineSort: Bool) -> some View {
         HStack(spacing: 8) {
@@ -1431,12 +1473,15 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
             VStack(spacing: 0) {
                 header(inlineSort: inlineSort)
                     .padding(.horizontal, min(24, max(8, (width - 344) / 2)))
-                if searching {
-                    search
-                        .padding(.horizontal, inlineSort ? 24 : 16)
-                        .padding(.bottom, inlineSort ? 8 : 0)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                ZStack {
+                    if searching {
+                        search
+                            .padding(.horizontal, inlineSort ? 24 : 16)
+                            .padding(.bottom, inlineSort ? 8 : 0)
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+                    }
                 }
+                .allowsHitTesting(searching)
                 if !inlineSort {
                     ZStack {
                         ShelfSortPicker(label: sortLabel, recent: $recent, width: 170)
