@@ -246,15 +246,24 @@ final class MindMapTests: XCTestCase {
         let track = MapScrollTrack(length: 300, cards: -80...880, visible: 200...600)
         XCTAssertEqual(track.minimum, -200)
         XCTAssertEqual(track.range, 800)
-        XCTAssertEqual(track.thumb, 100)
-        XCTAssertEqual(track.offset, 100)
+        XCTAssertEqual(track.thumb, 72)
+        XCTAssertEqual(track.offset, 114)
+        XCTAssertEqual(track.travel, 228)
+        // Off-thumb points center the thumb at the pointer and clamp to track bounds.
         XCTAssertEqual(track.origin(for: 0), -200)
         XCTAssertEqual(track.origin(for: 150), 200)
         XCTAssertEqual(track.origin(for: 300), 600)
-        XCTAssertEqual(track.origin(for: 105, grabbedAt: 105), 200)
-        XCTAssertEqual(track.origin(for: 155, grabbedAt: 105), 400)
-        XCTAssertEqual(track.origin(for: 500, grabbedAt: 105), 600)
-        XCTAssertEqual(track.origin(for: -50, grabbedAt: 190), -200)
+        XCTAssertEqual(track.origin(for: 93, grabbedAt: 50), 0)
+        XCTAssertEqual(track.origin(for: 207, grabbedAt: 250), 400)
+        // Grabbing anywhere on the thumb (edges or center) starts with zero movement.
+        XCTAssertEqual(track.origin(for: 114, grabbedAt: 114), 200)
+        XCTAssertEqual(track.origin(for: 150, grabbedAt: 150), 200)
+        XCTAssertEqual(track.origin(for: 186, grabbedAt: 186), 200)
+        // Dragging from the thumb preserves the grab offset and clamps at both ends.
+        XCTAssertEqual(track.origin(for: 171, grabbedAt: 114), 400)
+        XCTAssertEqual(track.origin(for: 93, grabbedAt: 150), 0)
+        XCTAssertEqual(track.origin(for: 500, grabbedAt: 114), 600)
+        XCTAssertEqual(track.origin(for: -50, grabbedAt: 186), -200)
     }
 
     func testScrollTrackIncludesPannedPaperAndCapsThumbSize() {
@@ -265,11 +274,14 @@ final class MindMapTests: XCTestCase {
         XCTAssertEqual(after.progress, 1)
         XCTAssertEqual(after.origin(at: 0), -120)
         let full = MapScrollTrack(length: 200, cards: 0...50, visible: -200...200)
+        XCTAssertEqual(full.range, 0)
+        XCTAssertEqual(full.thumb, 200)
         XCTAssertEqual(full.travel, 0)
         XCTAssertEqual(full.origin(for: 120), -200)
-        for length: CGFloat in [50, 600] {
-            let huge = MapScrollTrack(length: length, cards: 0...50000, visible: 0...300)
-            XCTAssertEqual(huge.thumb, max(24, length * 0.08))
+        let cases: [(length: CGFloat, thumb: CGFloat)] = [(20, 20), (50, 30), (600, 48), (1000, 72)]
+        for item in cases {
+            let huge = MapScrollTrack(length: item.length, cards: 0...50000, visible: 0...300)
+            XCTAssertEqual(huge.thumb, item.thumb)
         }
     }
 

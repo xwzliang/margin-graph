@@ -151,7 +151,8 @@ struct MapScrollTrack: Equatable {
         range = max(0, end - minimum - span)
         progress = range > 0 ? min(1, max(0, (visible.lowerBound - minimum) / range)) : 0
         let ratio = span / max(1, end - minimum)
-        thumb = min(length, max(30, min(length * max(0.08, ratio), 72)))
+        // A fully visible map fills the track (travel == 0) so the scrollbar stays hidden and non-interactive.
+        thumb = range > 0 ? min(length, max(30, min(length * max(0.08, ratio), 72))) : length
     }
 
     func origin(at fraction: CGFloat) -> CGFloat {
@@ -193,6 +194,14 @@ private struct MapScrollbar: View {
     }
 
     var body: some View {
+        // A hidden adjustable action can still be exposed by macOS. Keep
+        // the control mounted only while it can scroll or owns a drag.
+        if grabbed != nil || track.travel > 0 {
+            interactiveTrack
+        }
+    }
+
+    private var interactiveTrack: some View {
         #if os(iOS)
         let hit: CGFloat = 44
         let color: Color = scheme == .dark ? .white : .black
@@ -206,19 +215,17 @@ private struct MapScrollbar: View {
         let shown = active || hovering || recentlyScrolled
         let axis = grabbed ?? track
         let edgePadding: CGFloat = 3
-        ZStack(alignment: .topLeading) {
-            if active || track.travel > 0 {
-                Capsule()
-                    .fill(color.opacity(active ? 0.50 : (hovering ? 0.38 : 0.32)))
-                    .frame(width: vertical ? thickness : track.thumb, height: vertical ? track.thumb : thickness)
-                    .offset(x: vertical ? (hit - thickness - edgePadding) : track.offset,
-                            y: vertical ? track.offset : (hit - thickness - edgePadding))
-                    .opacity(shown ? 1 : 0)
-            }
+        return ZStack(alignment: .topLeading) {
+            Capsule()
+                .fill(color.opacity(active ? 0.50 : (hovering ? 0.38 : 0.32)))
+                .frame(width: vertical ? thickness : track.thumb, height: vertical ? track.thumb : thickness)
+                .offset(x: vertical ? (hit - thickness - edgePadding) : track.offset,
+                        y: vertical ? track.offset : (hit - thickness - edgePadding))
+                .opacity(shown ? 1 : 0)
         }
         .frame(width: vertical ? hit : axis.length, height: vertical ? axis.length : hit, alignment: .topLeading)
         .onChange(of: track.progress) { _, _ in flashIndicator() }
-        .onDisappear { fadeTask?.cancel(); fadeTask = nil }
+        .onDisappear { fadeTask?.cancel(); fadeTask = nil; recentlyScrolled = false }
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 1)
             .updating($grabbed) { _, start, _ in
@@ -233,7 +240,6 @@ private struct MapScrollbar: View {
             guard !(track.offset...track.offset + track.thumb).contains(location) else { return }
             MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion) { move(track.origin(for: location)) }
         }
-        .allowsHitTesting(active || track.travel > 0)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(vertical ? "Vertical map scrollbar" : "Horizontal map scrollbar")
         .accessibilityValue("\(Int((track.progress * 100).rounded()))%")
