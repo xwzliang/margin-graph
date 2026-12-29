@@ -13037,11 +13037,29 @@ extension MobileTests {
     XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 6))
     let destination = scroll(second, by: 40)
     capture("History destination")
+    let pane = app.otherElements["document.pane"].firstMatch
+    XCTAssertTrue(pane.waitForExistence(timeout: 6))
     for (action, number, heading, y) in [("Back", "1 / 2", first, origin), ("Forward", "2 / 2", second, destination)] {
-      let button = app.buttons[action + " in page history"]
-      XCTAssertTrue(button.isEnabled && button.isHittable && app.frame.contains(button.frame))
-      XCTAssertGreaterThanOrEqual(button.frame.width.rounded(), 44)
-      XCTAssertGreaterThanOrEqual(button.frame.height.rounded(), 44)
+      let label = action + " in page history"
+      // PageNavigator also registers a hidden 0x0 keyboard-shortcut button with the same label.
+      let matches = pane.buttons.matching(NSPredicate(format: "label == %@", label))
+      var candidates: [XCUIElement] = []
+      let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        candidates = matches.allElementsBoundByIndex.filter { !$0.frame.isEmpty && $0.isHittable }
+        return !candidates.isEmpty
+      }, object: pane)
+      XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed,
+                     "Expected visible \(label) button in document.pane.\n\(app.debugDescription)")
+      XCTAssertEqual(candidates.count, 1,
+                     "Expected exactly one visible \(label) button in document.pane.\n\(app.debugDescription)")
+      guard let button = candidates.first else { return }
+      let frame = button.frame
+      XCTAssertTrue(button.isEnabled && button.isHittable)
+      XCTAssertTrue(app.frame.contains(frame), "\(label) frame \(frame) must stay inside app \(app.frame)")
+      XCTAssertTrue(pane.frame.insetBy(dx: -1, dy: -1).contains(frame),
+                    "\(label) frame \(frame) must stay inside document.pane \(pane.frame)")
+      XCTAssertGreaterThanOrEqual(frame.width.rounded(), 44)
+      XCTAssertGreaterThanOrEqual(frame.height.rounded(), 44)
       button.tap()
       XCTAssertTrue(pdfTab(at: number, in: app).waitForExistence(timeout: 5))
       let position = NSPredicate { _, _ in heading.exists && abs(heading.frame.midY - y) <= 4 }
@@ -15503,5 +15521,75 @@ extension MobileTests {
 
     // Restarted timer fires again automatically after the configured interval.
     XCTAssertTrue(takeBreakButton.waitForExistence(timeout: 10), app.debugDescription)
+  }
+
+  func testMotionMenuReopenZoomRetargetAndCardFollowUp() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
+    app.launch()
+
+    func wait(_ element: XCUIElement, _ format: String, timeout: TimeInterval = 6, _ message: String) {
+      let predicate = format.hasSuffix("%") ? NSPredicate(format: "label == %@", format) : NSPredicate(format: format)
+      let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
+      XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: timeout), .completed, message)
+    }
+
+    let book = app.buttons["book-Field notes"].firstMatch
+    wait(book, "exists == true && isHittable == true", timeout: 10, "Field notes book should appear")
+    book.tap()
+    chooseStudyMode("Map", in: app)
+    if !app.buttons["Document Options"].exists { notebookSetting("Show document", in: app) }
+
+    let options = app.buttons["Document Options"].firstMatch
+    let panel = app.descendants(matching: .any)["notebook.actionPanel"].firstMatch
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    let zoomPercent = app.buttons["Map zoom percentage"].firstMatch
+    let zoomIn = app.buttons["Zoom in"].firstMatch
+    let zoomOut = app.buttons["Zoom out"].firstMatch
+    let card = app.buttons["Active recall"].firstMatch
+
+    wait(options, "exists == true && isHittable == true", timeout: 8, "Document Options should be visible in split view")
+    wait(canvas, "exists == true", timeout: 8, "Mind map canvas should be visible in split view")
+    wait(card, "exists == true && isHittable == true", timeout: 8, "Sample card should be visible")
+    wait(zoomPercent, "exists == true && isHittable == true", timeout: 8, "Map zoom controls should be visible")
+
+    // Open More menu in split view, retain a screenshot, then rapidly dismiss and reopen.
+    tapVisibleCenter(options, in: app)
+    wait(panel, "exists == true", "More menu should open")
+    XCTAssertTrue(app.frame.contains(panel.frame), "More menu must stay inside app window")
+    captureNotebookShelf("Split More menu open")
+
+    for cycle in 1...2 {
+      app.typeKey(".", modifierFlags: .command)
+      wait(panel, "exists == false", "More menu should dismiss on cycle \(cycle)")
+      tapVisibleCenter(options, in: app)
+      wait(panel, "exists == true", "More menu should reopen on cycle \(cycle)")
+      XCTAssertTrue(app.frame.contains(panel.frame), "Reopened More menu must stay inside app window")
+    }
+    app.typeKey(".", modifierFlags: .command)
+    wait(panel, "exists == false", "More menu should dismiss before zoom retargeting")
+    wait(options, "isHittable == true", "Document Options should stay hittable after dismissal")
+
+    // Retarget map zoom in opposite directions without waiting between steps.
+    tapVisibleCenter(zoomPercent, in: app)
+    wait(zoomPercent, "100%", "Map zoom should reset to 100%")
+    tapVisibleCenter(zoomIn, in: app)
+    tapVisibleCenter(zoomIn, in: app)
+    tapVisibleCenter(zoomOut, in: app)
+    wait(zoomPercent, "120%", "Retargeted map zoom should settle at 120%")
+
+    // Immediately interact with the map card after zoom retargeting.
+    wait(card, "isHittable == true", "Sample card should remain hittable after zoom retargeting")
+    XCTAssertTrue(canvas.frame.contains(card.frame), "Sample card should remain inside map canvas")
+    tapVisibleCenter(card, in: app)
+    wait(card, "selected == true", "Map card should select immediately after zoom retargeting")
+    wait(app.buttons["Edit selected card"].firstMatch, "exists == true", "Card toolbar should appear immediately")
+    wait(pdfTab(at: "2 / 2", in: app), "exists == true", "Selecting card should jump PDF pane to linked page")
   }
 }

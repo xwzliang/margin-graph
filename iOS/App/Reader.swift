@@ -180,7 +180,10 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
   }
 
   @objc private func readerScrolled(_ pan: UIPanGestureRecognizer) {
-    if pan.state == .began { captureOverlay.clear() }
+    if pan.state == .began {
+      pdf.cancelSmoothScroll()
+      captureOverlay.clear()
+    }
     let now = ProcessInfo.processInfo.systemUptime
     guard pan.state == .began || pan.state == .ended || now - lastScrollSignal >= 0.4 else { return }
     lastScrollSignal = now
@@ -237,6 +240,7 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
     guard pdf.superview === self, !bounds.isEmpty else { return }
     defer { pdf.restoreReadingOffsetIfReady() }
     guard pdf.frame != bounds else { return }
+    pdf.cancelSmoothScroll(notify: false)
     let previous = pdf.preservedAnchor
     let page = previous?.page ?? pdf.currentPage
     let destination = previous?.destination ?? readingPosition()
@@ -338,6 +342,7 @@ private struct ReaderPDFOverlaySurface: UIViewRepresentable {
 
 private struct ReaderPDFPaperSurface: UIViewRepresentable {
   @Environment(\.pdfGrip) private var grip
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let view: NotebookPDFView
   var passage: HighlightPassage? = nil
   var save: ((HighlightResize) -> Void)? = nil
@@ -372,6 +377,7 @@ private struct ReaderPDFPaperSurface: UIViewRepresentable {
     context.coordinator.zoom.isEnabled = !isLasso && selectionAction != nil
     context.coordinator.lookupLongPress.isEnabled = !isLasso && textTool == nil && longPressLookup != nil
     context.coordinator.action = tapped
+    context.coordinator.reduceMotion = reduceMotion
     context.coordinator.hasNoteAt = hasNoteAt
     context.coordinator.anticipate = anticipate
     context.coordinator.hasSavedHighlight = savedHighlight != nil
@@ -416,6 +422,7 @@ private struct ReaderPDFPaperSurface: UIViewRepresentable {
     var anticipate: ((CGPoint) -> Void)?
     var secondaryAction: ((CGPoint) -> Void)?
     var longPressLookup: ((String, [HighlightRect]) -> Void)?
+    var reduceMotion = false
     private var hadSelection = false
     init(_ action: @escaping (CGPoint, Bool) -> Void) { self.action = action }
     lazy var tap: UITapGestureRecognizer = {
@@ -450,7 +457,8 @@ private struct ReaderPDFPaperSurface: UIViewRepresentable {
       let size = CGSize(width: scroll.bounds.width / scale, height: scroll.bounds.height / scale)
       pdf.clearSelection()
       scroll.zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2,
-                             width: size.width, height: size.height), animated: true)
+                             width: size.width, height: size.height),
+                  animated: !reduceMotion && !UIAccessibility.isReduceMotionEnabled)
     }
     lazy var lookupLongPress: UILongPressGestureRecognizer = {
       let gesture = UILongPressGestureRecognizer(target: self, action: #selector(lookupWord(_:)))
@@ -512,6 +520,9 @@ private struct ReaderPDFPaperSurface: UIViewRepresentable {
     // PDFKit also recognizes a secondary click to open its text menu.
     // Give saved notes priority, leaving other clicks to PDFKit.
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+      if touch.phase == .began, let pdf = gesture.view as? NotebookPDFView {
+        pdf.cancelSmoothScroll()
+      }
       if gesture === lookupLongPress { return true }
       // Start zoom only on a saved note. Once tracking, accept the second
       // touch even if the line or its hit bounds have moved slightly.
@@ -795,7 +806,138 @@ struct PDFNoteHit {
     anchor = ReadingAnchor(destination: destination, page: page, offset: scroll.contentOffset, scale: scaleFactor)
   }
 
+  @MainActor
+  private final class SmoothScrollDriver: NSObject {
+    weak var owner: NotebookPDFView?
+    weak var scroll: UIScrollView?
+    var displayLink: CADisplayLink?
+    let startOffset: CGPoint
+    let targetOffset: CGPoint
+    let startTime: CFTimeInterval
+    let duration: TimeInterval
+    var lastWrittenOffset: CGPoint
+    var isApplyingStep = false
+    let onFinish: (Bool) -> Void
+
+    init(
+      owner: NotebookPDFView,
+      scroll: UIScrollView,
+      startOffset: CGPoint,
+      targetOffset: CGPoint,
+      duration: TimeInterval,
+      onFinish: @escaping (Bool) -> Void
+    ) {
+      self.owner = owner
+      self.scroll = scroll
+      self.startOffset = startOffset
+      self.targetOffset = targetOffset
+      self.startTime = CACurrentMediaTime()
+      self.duration = duration
+      self.lastWrittenOffset = startOffset
+      self.onFinish = onFinish
+    }
+
+    func start() -> Bool {
+      guard scroll?.window != nil else { return false }
+      let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+      displayLink = link
+      link.add(to: .main, forMode: .common)
+      return true
+    }
+
+    func cancel() {
+      displayLink?.invalidate()
+      displayLink = nil
+    }
+
+    func hasExternalDrift(in scroll: UIScrollView) -> Bool {
+      abs(scroll.contentOffset.x - lastWrittenOffset.x) > 1.0
+        || abs(scroll.contentOffset.y - lastWrittenOffset.y) > 1.0
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+      guard let owner, owner.smoothScroll === self else {
+        cancel()
+        return
+      }
+      guard let scroll, scroll.window != nil else {
+        owner.cancelSmoothScroll(notify: false)
+        return
+      }
+      let panState = scroll.panGestureRecognizer.state
+      let pinchState = scroll.pinchGestureRecognizer?.state
+      if scroll.isDragging || scroll.isZooming
+          || panState == .began || panState == .changed
+          || pinchState == .began || pinchState == .changed
+          || hasExternalDrift(in: scroll) {
+        owner.cancelSmoothScroll()
+        return
+      }
+      let elapsed = CACurrentMediaTime() - startTime
+      if !(duration > 0 && duration.isFinite && elapsed.isFinite && elapsed < duration) {
+        owner.finishSmoothScroll(self, completed: true)
+        return
+      }
+      let p = PDFNearbyScroll.progress(elapsed: elapsed, duration: duration)
+      let next = PDFNearbyScroll.interpolate(from: startOffset, to: targetOffset, progress: p)
+      isApplyingStep = true
+      scroll.setContentOffset(next, animated: false)
+      lastWrittenOffset = scroll.contentOffset
+      isApplyingStep = false
+    }
+  }
+
+  private var smoothScroll: SmoothScrollDriver?
+  fileprivate var isSmoothScrolling: Bool { smoothScroll != nil }
+
+  fileprivate func cancelSmoothScroll(notify: Bool = true) {
+    guard let active = smoothScroll else { return }
+    smoothScroll = nil
+    active.cancel()
+    if notify {
+      active.onFinish(false)
+    }
+  }
+
+  private func finishSmoothScroll(_ driver: SmoothScrollDriver, completed: Bool) {
+    guard smoothScroll === driver else { return }
+    smoothScroll = nil
+    driver.cancel()
+    if completed, let scroll = driver.scroll {
+      driver.isApplyingStep = true
+      scroll.setContentOffset(driver.targetOffset, animated: false)
+      driver.lastWrittenOffset = scroll.contentOffset
+      driver.isApplyingStep = false
+    }
+    driver.onFinish(completed)
+  }
+
+  fileprivate func scrollSmoothly(
+    to targetOffset: CGPoint,
+    in scroll: UIScrollView,
+    duration: TimeInterval,
+    onFinish: @escaping (Bool) -> Void
+  ) {
+    cancelSmoothScroll(notify: false)
+    if scroll.isDecelerating {
+      scroll.setContentOffset(scroll.contentOffset, animated: false)
+    }
+    let driver = SmoothScrollDriver(
+      owner: self,
+      scroll: scroll,
+      startOffset: scroll.contentOffset,
+      targetOffset: targetOffset,
+      duration: duration,
+      onFinish: onFinish
+    )
+    smoothScroll = driver
+    if !driver.start() {
+      smoothScroll = nil
+    }
+  }
+
   fileprivate func beginNavigation() {
+    cancelSmoothScroll(notify: false)
     pendingReadingOffset = nil
     anchor = nil
     modeReturnPoint = nil
@@ -963,11 +1105,17 @@ struct PDFNoteHit {
       scroll.horizontalScrollIndicatorInsets = .zero
     }
     guard scroll !== observedScroll else { return }
+    cancelSmoothScroll(notify: false)
     observedScroll = scroll
-    scrollOffsetObservation = scroll.observe(\.contentOffset) { [weak self] _, _ in
+    scrollOffsetObservation = scroll.observe(\.contentOffset) { [weak self, weak scroll] _, _ in
       MainActor.assumeIsolated {
-        self?.updatePageSeparators()
-        self?.onScrollOffsetChange?()
+        guard let self else { return }
+        if let scroll, let active = self.smoothScroll, !active.isApplyingStep,
+           active.hasExternalDrift(in: scroll) {
+          self.cancelSmoothScroll()
+        }
+        self.updatePageSeparators()
+        self.onScrollOffsetChange?()
       }
     }
   }
@@ -980,6 +1128,9 @@ struct PDFNoteHit {
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
+    if window == nil {
+      cancelSmoothScroll(notify: false)
+    }
     configureScrollView()
     updatePageSeparators()
   }
@@ -1117,8 +1268,11 @@ extension PDFView {
   lazy var pageChanges = NotificationCenter.default.publisher(for: .PDFViewPageChanged, object: view)
     .eraseToAnyPublisher()
 
+  var reduceMotion = false
+
   func syncVisiblePage() {
-    guard let pdf = view.document, let p = view.liveReadingPage,
+    guard !view.isSmoothScrolling,
+          let pdf = view.document, let p = view.liveReadingPage,
           p.document === pdf, book != nil else { return }
     let index = pdf.index(for: p)
     guard index != NSNotFound, index < pdf.pageCount, page != index else { return }
@@ -1187,6 +1341,7 @@ extension PDFView {
 
   func setDisplayMode(_ mode: PDFReaderDisplayMode) {
     guard mode != displayMode else { return }
+    view.cancelSmoothScroll(notify: false)
     // PDFKit may publish a different current page while rebuilding its layout.
     let target = page
     let active = view.document?.page(at: target)
@@ -1303,9 +1458,10 @@ extension PDFView {
     return PDFPageVisit(page, edge: displayMode == .continuous ? view.positionForSaving() : nil, document: key)
   }
 
-  private func recordJump(from origin: PDFPageVisit) {
-    if coalescingJump { trail.resolveExcerpt(historyPosition) }
-    else { trail.visit(from: origin, to: historyPosition) }
+  private func recordJump(from origin: PDFPageVisit, to destination: PDFPageVisit? = nil) {
+    let resolved = destination ?? historyPosition
+    if coalescingJump { trail.resolveExcerpt(resolved) }
+    else { trail.visit(from: origin, to: resolved) }
     // A jump inside one long page can scroll without a PDFViewPageChanged.
     NotificationCenter.default.post(name: .readerPageActivity, object: view)
   }
@@ -1439,7 +1595,7 @@ extension PDFView {
     }
     let origin = historyPosition
     view.beginNavigation()
-    view.setCurrentSelection(match, animate: true)
+    view.setCurrentSelection(match, animate: !reduceMotion && !UIAccessibility.isReduceMotionEnabled)
     view.go(to: match)
     // In a tall split pane both pages may already be visible. PDFKit can
     // scroll to the match without changing its currentPage or notifying us.
@@ -1631,6 +1787,32 @@ extension PDFView {
     }
   }
 
+  private func predictedVisit(at targetOffset: CGPoint, in scroll: UIScrollView, fallbackPage: Int) -> PDFPageVisit {
+    let key = notebookHistory ? book?.md5 : nil
+    guard displayMode == .continuous, !view.bounds.isEmpty else {
+      return PDFPageVisit(fallbackPage, document: key)
+    }
+    let currentOffset = scroll.contentOffset
+    let currentEdgeInScroll = view.convert(view.readingEdge, to: scroll)
+    let futureEdgeInScroll = CGPoint(
+      x: currentEdgeInScroll.x + (targetOffset.x - currentOffset.x),
+      y: currentEdgeInScroll.y + (targetOffset.y - currentOffset.y)
+    )
+    let futureEdgeInView = view.convert(futureEdgeInScroll, from: scroll)
+    guard let pdf = view.document,
+          let edgePage = view.page(for: futureEdgeInView, nearest: true),
+          edgePage.document === pdf else {
+      return PDFPageVisit(fallbackPage, document: key)
+    }
+    let edgeIndex = pdf.index(for: edgePage)
+    let box = edgePage.bounds(for: .cropBox)
+    let offset = box.maxY - view.convert(futureEdgeInView, to: edgePage).y
+    guard edgeIndex != NSNotFound, offset.isFinite else {
+      return PDFPageVisit(fallbackPage, document: key)
+    }
+    return PDFPageVisit(fallbackPage, edge: (edgeIndex, min(box.height, max(0, offset))), document: key)
+  }
+
   func reveal(_ card: NoteCard, at target: HighlightRect? = nil) {
     guard let pdf = view.document else { return }
     epub.pending = nil
@@ -1646,23 +1828,36 @@ extension PDFView {
       // PDFKit's go(to:on:) first visits the page and refreshes annotations
       // at the intermediate offset. In a laid-out continuous document we
       // can scroll directly to the passage, just as the user would.
-      var smoothContinuousTarget: (UIScrollView, CGPoint)?
+      var smoothContinuousTarget: (UIScrollView, CGPoint, TimeInterval)?
+      var predictedDestination: PDFPageVisit?
       UIView.performWithoutAnimation {
-        let target = line.bounds.insetBy(dx: -12, dy: -16)
+        let targetRect = line.bounds.insetBy(dx: -12, dy: -16)
         if displayMode == .continuous, let scroll = view.documentView?.enclosingScroll,
            !scroll.bounds.isEmpty, !scroll.isZooming {
           let content = CGRect(origin: .zero, size: scroll.contentSize)
-          var rect = view.convert(view.convert(target, from: page), to: scroll)
+          var rect = view.convert(view.convert(targetRect, from: page), to: scroll)
           if !rect.isEmpty, content.intersects(rect) {
             // Leave reading room below the first line. Scrolling just its
             // bounds can put the excerpt behind the page badge at the foot.
             rect.size.height = max(rect.height, scroll.bounds.height * 0.78)
             let clamped = rect.intersection(content)
+            let minX = -scroll.adjustedContentInset.left
+            let maxX = max(minX, scroll.contentSize.width - scroll.bounds.width + scroll.adjustedContentInset.right)
+            let currentX = scroll.contentOffset.x
+            let desiredX: CGFloat
+            if clamped.minX < currentX || clamped.width >= scroll.bounds.width {
+              desiredX = clamped.minX
+            } else if clamped.maxX > currentX + scroll.bounds.width {
+              desiredX = clamped.maxX - scroll.bounds.width
+            } else {
+              desiredX = currentX
+            }
+            let targetX = min(maxX, max(minX, desiredX))
             let minY = -scroll.adjustedContentInset.top
             let maxY = max(minY, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
             let currentY = scroll.contentOffset.y
             let desiredY: CGFloat
-            if clamped.minY < currentY {
+            if clamped.minY < currentY || clamped.height >= scroll.bounds.height {
               desiredY = clamped.minY
             } else if clamped.maxY > currentY + scroll.bounds.height {
               desiredY = clamped.maxY - scroll.bounds.height
@@ -1670,27 +1865,44 @@ extension PDFView {
               desiredY = currentY
             }
             let targetY = min(maxY, max(minY, desiredY))
-            let distance = abs(targetY - currentY)
-            // Smoothly glide short nearby jumps; keep distant jumps instant to avoid flying past blank pages.
-            if distance > 8, distance <= scroll.bounds.height * 2.0, !UIAccessibility.isReduceMotionEnabled {
-              smoothContinuousTarget = (scroll, CGPoint(x: scroll.contentOffset.x, y: targetY))
+            let targetOffset = CGPoint(x: targetX, y: targetY)
+            let distance = hypot(targetX - currentX, targetY - currentY)
+            let shouldAnimate = PDFNearbyScroll.shouldAnimate(
+              distance: distance,
+              viewportHeight: scroll.bounds.height,
+              requestedAnimated: !scroll.isDragging && scroll.contentSize.height > PDFNearbyScroll.minViewportHeight,
+              reduceMotion: reduceMotion || UIAccessibility.isReduceMotionEnabled,
+              isWindowReady: view.window != nil && !view.bounds.isEmpty,
+              isRestoring: view.isRestoringPosition
+            )
+            if shouldAnimate {
+              let duration = PDFNearbyScroll.duration(distance: distance, viewportHeight: scroll.bounds.height)
+              predictedDestination = predictedVisit(at: targetOffset, in: scroll, fallbackPage: line.page)
+              smoothContinuousTarget = (scroll, targetOffset, duration)
             } else {
-              scroll.scrollRectToVisible(clamped, animated: false)
+              if scroll.isDecelerating {
+                scroll.setContentOffset(scroll.contentOffset, animated: false)
+              }
+              if distance > PDFNearbyScroll.settleEpsilon {
+                scroll.setContentOffset(targetOffset, animated: false)
+              }
             }
             return
           }
         }
         if view.currentPage !== page { view.go(to: page) }
-        view.go(to: target, on: page)
+        view.go(to: targetRect, on: page)
       }
-      if let (scroll, offset) = smoothContinuousTarget {
-        UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
-          scroll.setContentOffset(offset, animated: false)
+      if let (scroll, offset, duration) = smoothContinuousTarget {
+        view.scrollSmoothly(to: offset, in: scroll, duration: duration) { [weak self] completed in
+          guard let self, !completed else { return }
+          self.view.updatePageSeparators()
+          self.syncVisiblePage()
         }
       }
       if self.page != line.page { self.page = line.page }
       MapSelectionSample.navigate(card.id, view: view, page: page, rect: line.bounds)
-      recordJump(from: origin)
+      recordJump(from: origin, to: predictedDestination)
     } else if book?.documentType == "epub", let page = EPUBPassages.chapterPage(card, in: pdf) {
       go(page)
     } else if let index = card.startPage {
@@ -1880,6 +2092,7 @@ struct Reader: View {
   @State private var readerControlsRevealed = false
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var revealSource = 0
   @State private var revealSplit = 0
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -2624,7 +2837,7 @@ struct Reader: View {
     }
   }
 
-  private var notebook: some View {
+  private var notebookViewport: some View {
     GeometryReader { bounds in
       let current = mode == "Automatic"
         ? PaneSplit.initialMode(size: bounds.size, hasSource: pages.book != nil) : mode
@@ -2644,8 +2857,8 @@ struct Reader: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
       }
-        .ignoresSafeArea(.container, edges: ignoredEdges)
-        .background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : MarginNoteTheme.headerBarBackground)
+      .ignoresSafeArea(.container, edges: ignoredEdges)
+      .background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : MarginNoteTheme.headerBarBackground)
     }
     .disabled(fullScreenVideo)
     .accessibilityHidden(fullScreenVideo)
@@ -2655,82 +2868,90 @@ struct Reader: View {
       }
     }
     .onChange(of: pages.player) { fullScreenVideo = false }
-    .task(id: pages.hidesPageNumbers ? pages.book?.filePath : nil) {
-      guard pages.hidesPageNumbers, let book = pages.book else { return }
-      let url = store.library.source(book), database = db
-      do {
-        let changes = try await Task.detached(priority: .utility) {
-          guard let pdf = PDFDocument(url: url) else { throw CocoaError(.fileReadCorruptFile) }
-          let cleaner = PDFNotePageNumberCleaner(document: pdf)
-          return try database.cardsForDocument(md5: book.md5).compactMap { card -> HighlightResize? in
-            let clean = cleaner.clean(card)
-            return clean == card ? nil : HighlightResize(before: card, after: clean)
+  }
+
+  private var notebookContent: some View {
+    notebookViewport
+      .task(id: pages.hidesPageNumbers ? pages.book?.filePath : nil) {
+        guard pages.hidesPageNumbers, let book = pages.book else { return }
+        let url = store.library.source(book), database = db
+        do {
+          let changes = try await Task.detached(priority: .utility) {
+            guard let pdf = PDFDocument(url: url) else { throw CocoaError(.fileReadCorruptFile) }
+            let cleaner = PDFNotePageNumberCleaner(document: pdf)
+            return try database.cardsForDocument(md5: book.md5).compactMap { card -> HighlightResize? in
+              let clean = cleaner.clean(card)
+              return clean == card ? nil : HighlightResize(before: card, after: clean)
+            }
+          }.value
+          guard !Task.isCancelled, pages.hidesPageNumbers, pages.book?.id == book.id, !changes.isEmpty else { return }
+          let applied = try database.transaction(immediate: true) {
+            let current = try changes.filter { try database.getCard(id: $0.before.id) == $0.before }
+            for edit in current { try edit.applyInTransaction(in: database, forward: true) }
+            return current
           }
-        }.value
-        guard !Task.isCancelled, pages.hidesPageNumbers, pages.book?.id == book.id, !changes.isEmpty else { return }
-        let applied = try database.transaction(immediate: true) {
-          let current = try changes.filter { try database.getCard(id: $0.before.id) == $0.before }
-          for edit in current { try edit.applyInTransaction(in: database, forward: true) }
-          return current
-        }
-        mapHistory.recordPageNumberCleanup(applied)
-        if !applied.isEmpty { try refresh() }
-      } catch { if !Task.isCancelled { store.error = error.localizedDescription } }
-    }
-    .onChange(of: pages.book?.filePath) { jump = false; pdfToolbarID = nil; closeMenu() }
-    .onChange(of: mode) { closeMenu() }
-    .onChange(of: outlineFilter.expandedOnMap) { previous, expanded in
-      guard expanded.isEmpty, !previous.isEmpty, !mapSearch.presented else { return }
-      // In compact Three View the map is unmounted while the filter changes.
-      // Queue the same return to the folded branch for either layout.
-      let visible = Branch.rows(visibleMapCards, expanded: false)
-      if let selected, visible.contains(where: { $0.id == selected }) { return }
-      guard let parent = visible.first(where: { $0.card.isFolded && previous.contains($0.id) }) else { return }
-      mapPosition.requestedCard = parent.id
-      mapPosition.focusRequest += 1
-    }
-    .onChange(of: pdfToolbarID) { if pdfToolbarID == nil { tappedEmphasis = nil } }
-    .onChange(of: mapActions.toolbarID) { if mapActions.toolbarID != nil { pdfToolbarID = nil } }
-    .onChange(of: editing?.id) { _, id in
-      if id != nil {
-        mapActions.toolbarID = nil
-        pdfToolbarID = nil
+          mapHistory.recordPageNumberCleanup(applied)
+          if !applied.isEmpty { try refresh() }
+        } catch { if !Task.isCancelled { store.error = error.localizedDescription } }
       }
-    }
-    .onChange(of: selected) { _, id in
-      if let row = mapActions.rowID, row != id { mapActions.toolbarID = nil }
-      if id != pdfToolbarID { pdfToolbarID = nil }
-      if id != linkedPassage?.card { linkedPassage = nil }
-    }
-    .onChange(of: editing?.id) { _, id in
-      if let id, cards.contains(where: { $0.id == id }) { locate(id) }
-    }
-    .sheet(item: $deckRequest) { request in
-      AddToDeckSheet(card: request.card, allCards: cards, existingDecks: request.choices) { deck, name, ids in
-        let notebook = request.choices.first { $0.id == deck }?.topicId
-        try db.addBranch(ids, topic: topic.id, deck: deck, title: name, allowsNotebook: notebook != nil)
-        store.run { try store.refresh() }
-      } onDismiss: { deckRequest = nil }
-    }
-    .alert("Delete this card?", isPresented: Binding(
-      get: { deletingCard != nil }, set: { if !$0 { deletingCard = nil } }
-    ), presenting: deletingCard) { card in
-      Button("Delete card", role: .destructive) {
-        store.run {
-          let deletion = try db.transaction(immediate: true) {
-            try MapCardEdit.checkUnchanged(card, stored: db.getCard(id: card.id))
-            return try db.removeNotebookCard(card)
-          }
-          mapHistory.record(deletion)
+      .onAppear { pages.reduceMotion = reduceMotion }
+      .onChange(of: reduceMotion) { _, value in pages.reduceMotion = value }
+      .onChange(of: pages.book?.filePath) { jump = false; pdfToolbarID = nil; closeMenu() }
+      .onChange(of: mode) { closeMenu() }
+  }
+
+  private var notebook: some View {
+    notebookContent
+      .onChange(of: outlineFilter.expandedOnMap) { previous, expanded in
+        guard expanded.isEmpty, !previous.isEmpty, !mapSearch.presented else { return }
+        // In compact Three View the map is unmounted while the filter changes.
+        // Queue the same return to the folded branch for either layout.
+        let visible = Branch.rows(visibleMapCards, expanded: false)
+        if let selected, visible.contains(where: { $0.id == selected }) { return }
+        guard let parent = visible.first(where: { $0.card.isFolded && previous.contains($0.id) }) else { return }
+        mapPosition.requestedCard = parent.id
+        mapPosition.focusRequest += 1
+      }
+      .onChange(of: pdfToolbarID) { if pdfToolbarID == nil { tappedEmphasis = nil } }
+      .onChange(of: mapActions.toolbarID) { if mapActions.toolbarID != nil { pdfToolbarID = nil } }
+      .onChange(of: editing?.id) { _, id in
+        if let id {
           mapActions.toolbarID = nil
-          selected = nil
-          try refresh()
+          pdfToolbarID = nil
+          if cards.contains(where: { $0.id == id }) { locate(id) }
         }
       }
-      Button("Cancel", role: .cancel) {}
-    } message: { card in
-      Text(String(card.heading.prefix(100)) + "\nChild cards will be kept.")
-    }
+      .onChange(of: selected) { _, id in
+        if let row = mapActions.rowID, row != id { mapActions.toolbarID = nil }
+        if id != pdfToolbarID { pdfToolbarID = nil }
+        if id != linkedPassage?.card { linkedPassage = nil }
+      }
+      .sheet(item: $deckRequest) { request in
+        AddToDeckSheet(card: request.card, allCards: cards, existingDecks: request.choices) { deck, name, ids in
+          let notebook = request.choices.first { $0.id == deck }?.topicId
+          try db.addBranch(ids, topic: topic.id, deck: deck, title: name, allowsNotebook: notebook != nil)
+          store.run { try store.refresh() }
+        } onDismiss: { deckRequest = nil }
+      }
+      .alert("Delete this card?", isPresented: Binding(
+        get: { deletingCard != nil }, set: { if !$0 { deletingCard = nil } }
+      ), presenting: deletingCard) { card in
+        Button("Delete card", role: .destructive) {
+          store.run {
+            let deletion = try db.transaction(immediate: true) {
+              try MapCardEdit.checkUnchanged(card, stored: db.getCard(id: card.id))
+              return try db.removeNotebookCard(card)
+            }
+            mapHistory.record(deletion)
+            mapActions.toolbarID = nil
+            selected = nil
+            try refresh()
+          }
+        }
+        Button("Cancel", role: .cancel) {}
+      } message: { card in
+        Text(String(card.heading.prefix(100)) + "\nChild cards will be kept.")
+      }
   }
 
   var body: some View {
@@ -4631,7 +4852,11 @@ struct Reader: View {
     let activeSavedID = pdfToolbarID
     (pages.view.superview as? ReaderPDFHost)?.selectionBar.dismissImmediately()
     pages.view.clearSelectionImmediately()
-    withAnimation(.easeInOut(duration: 0.14)) {
+    MotionTokens.withMotion(
+      MotionTokens.popover,
+      reduceMotion: reduceMotion,
+      fallback: MotionTokens.reduceMotionCrossfade
+    ) {
       pdfNoteMenu = nil
       tappedEmphasis = nil
       pdfToolbarID = nil
@@ -4646,7 +4871,11 @@ struct Reader: View {
     let activeSavedID = pdfToolbarID
     (pages.view.superview as? ReaderPDFHost)?.selectionBar.dismissImmediately()
     pages.view.clearSelectionImmediately()
-    withAnimation(.easeInOut(duration: 0.12)) {
+    MotionTokens.withMotion(
+      MotionTokens.popoverExit,
+      reduceMotion: reduceMotion,
+      fallback: MotionTokens.reduceMotionCrossfade
+    ) {
       lookupRequest = nil
     }
     tappedEmphasis = nil

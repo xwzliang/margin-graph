@@ -1,0 +1,46 @@
+# Reader and mind map motion
+
+Use `MotionTokens` for short, user-initiated changes. Keep initial display,
+restoration, typing, background refreshes and PDF pane resizing immediate.
+With Reduce Motion on, skip spatial movement and allow a 100 ms opacity fade
+for transient controls. A dismissed overlay must release input immediately.
+
+The map interpolates cards and their connectors together up to 180 visible
+cards. Check both layouts so collapsing a large tree cannot bypass the limit.
+Keep the fold control under the pointer even when interpolation is skipped.
+Let native trackpad and touch scrolling provide their own momentum.
+
+For continuous PDFs, animate only jumps over 8 points and at most two
+viewport heights after layout. A new jump starts at the displayed offset.
+User scrolling takes precedence. Preserve the settled destination in history.
+
+## Mac debug measurements
+
+Run the two mandatory tests on the same machine and document. The initial
+baseline on `eaa0b10` included a slow first PDF open. Keep it separate from
+repeat runs because the benchmark includes file access.
+
+| Run | Generated document | Ahrens PDF | Card click and layout |
+| --- | ---: | ---: | ---: |
+| First baseline | 59.5 ms | 8675.1 ms | 30.9 ms |
+| Repeated baseline | 42.8 ms | 30.0 ms | 15.8 ms |
+| Integrated changes during simulator build | 83.7 ms | 43.8 ms | 55.7 ms |
+| Required maximum (exclusive) | 500 ms | 500 ms | 100 ms |
+
+The zero-overlap and synthetic-root checks passed on the baseline and the
+integrated build. The 180-card interpolation test averaged 0.030 ms per
+step across 60 steps in the integrated run. This measures rectangle math
+only. It excludes SwiftUI rendering, PDF drawing and display scheduling.
+
+## Repeatable checks
+
+Run `swift test --filter 'MotionTokensTests|MindMapFrameAnimationTests|PDFNearbyScrollTests|testMandatoryBenchmarkDocumentOpenAndCardClickSpeed|testMandatoryMindMapLayoutZeroOverlapsAndRootIgnored'`.
+Open the same testing book twice, verify the edge menu and its dismissal,
+then focus a tall branch. Click the same fold control twice without fitting.
+The parent should stay visible and the original children should return.
+Repeat with Reduce Motion enabled and restore the previous setting.
+
+On iPhone and iPad, `testMotionMenuReopenZoomRetargetAndCardFollowUp` uses
+the isolated Field notes fixture. It checks menu containment and reopening,
+zoom reversal, immediate card selection, toolbar visibility and the linked
+PDF page. Use the retained split-view screenshot to check pane boundaries.

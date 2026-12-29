@@ -582,6 +582,7 @@ public final class PDFReaderHistory: ObservableObject {
 }
 
 public struct PDFReaderView: NSViewRepresentable {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var history: PDFReaderHistory?
 
     func trackingHistory(_ history: PDFReaderHistory) -> Self {
@@ -812,8 +813,11 @@ public struct PDFReaderView: NSViewRepresentable {
             // origin before PDFKit moves, then sample the destination when
             // leaving it. Publish outside updateNSView.
             if let history, let page = manager.document.page(at: jumpTarget.pageIndex) {
-                let offset = page.bounds(for: .cropBox).maxY - jumpTarget.bounds.maxY
-                let edge = jumpTarget.bounds.height > 2 ? (jumpTarget.pageIndex, max(0, offset)) : nil
+                let box = page.bounds(for: .cropBox)
+                let offset = box.maxY - jumpTarget.bounds.maxY
+                let edge = jumpTarget.bounds.height > 2
+                    ? (jumpTarget.pageIndex, min(box.height, max(0, offset)))
+                    : nil
                 let destination = PDFPageVisit(jumpTarget.pageIndex, edge: edge)
                 DispatchQueue.main.async {
                     history.record(origin, destination, in: manager, jump: jumpTarget.id)
@@ -825,6 +829,7 @@ public struct PDFReaderView: NSViewRepresentable {
             // during the redraw that enables the opposite history arrow.
             context.coordinator.lastPageIndex = currentPageIndex
             if let page = view.document?.page(at: currentPageIndex) {
+                view.cancelScrollAnimation()
                 view.modeReturnPoint = nil
                 view.go(to: page)
             }
@@ -863,8 +868,11 @@ public struct PDFReaderView: NSViewRepresentable {
                     let pageIndex = document.index(for: page)
                     guard pageIndex != NSNotFound else { return }
                     let origin = view.historyPosition(page: coordinator.lastPageIndex)
+                    view.cancelScrollAnimation()
                     view.modeReturnPoint = nil
-                    view.setCurrentSelection(match, animate: true)
+                    let shouldAnimateSelection = !coordinator.parent.reduceMotion
+                        && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                    view.setCurrentSelection(match, animate: shouldAnimateSelection)
                     view.go(to: match)
                     coordinator.parent.history?.record(origin, view.historyPosition(page: pageIndex),
                                                        in: coordinator.parent.manager)
@@ -1052,7 +1060,7 @@ public struct PDFReaderView: NSViewRepresentable {
     }
 
     private func jump(_ view: InteractivePDFView, to target: PDFJumpTarget) {
-        view.scrollToCenter(target: target, animated: true)
+        view.scrollToCenter(target: target, animated: !reduceMotion)
     }
 
     @MainActor
@@ -1134,6 +1142,7 @@ public struct PDFReaderView: NSViewRepresentable {
     }
 
     public static func dismantleNSView(_ nsView: InteractivePDFView, coordinator: Coordinator) {
+        nsView.cancelScrollAnimation()
         nsView.removeScrollObserver()
         coordinator.removeObserver()
     }
@@ -1146,6 +1155,7 @@ public final class InteractivePDFView: PDFView {
 
     func navigate(to visit: PDFPageVisit, destination: PDFDestination? = nil) {
         guard let document, let active = document.page(at: visit.page) else { return }
+        cancelScrollAnimation()
         modeReturnPoint = nil
         let restoring = isRestoringPosition
         isRestoringPosition = true
@@ -1179,6 +1189,7 @@ public final class InteractivePDFView: PDFView {
     func setReaderDisplayMode(_ mode: PDFReaderDisplayMode) {
         let next: PDFDisplayMode = mode == .continuous ? .singlePageContinuous : .singlePage
         guard next != displayMode else { return }
+        cancelScrollAnimation()
         let active = currentPage
         let destination = modeReturnPoint?.destination(for: active)
         modeReturnPoint = mode == .singlePage
@@ -1484,6 +1495,13 @@ public final class InteractivePDFView: PDFView {
     }
 
     public override func setFrameSize(_ newSize: NSSize) {
+        let sizeChanged = abs(newSize.width - bounds.width) > PDFNearbyScroll.settleEpsilon
+            || abs(newSize.height - bounds.height) > PDFNearbyScroll.settleEpsilon
+        // Preserve pending initial layout retries across zero-to-valid and same-size
+        // updates; stop only an in-flight display-link scroll when a laid-out view resizes.
+        if sizeChanged && !bounds.isEmpty {
+            stopScrollAnimation()
+        }
         // PDFKit centers the page when a continuous reader changes width.
         // Keep the page point at the top of the pane, even when the badge
         // is already showing the next page. Avoid adding a navigation jump.
@@ -1518,17 +1536,143 @@ public final class InteractivePDFView: PDFView {
         scroll.reflectScrolledClipView(clip)
     }
 
+    @MainActor
+    private final class ScrollAnimationDriver: NSObject {
+        weak var owner: InteractivePDFView?
+        weak var scrollView: NSScrollView?
+        var displayLink: CADisplayLink?
+        let startOrigin: NSPoint
+        let targetOrigin: NSPoint
+        let startTime: CFTimeInterval
+        let duration: TimeInterval
+        var lastWrittenOrigin: NSPoint
+        var isApplyingStep = false
+
+        init(
+            owner: InteractivePDFView,
+            scrollView: NSScrollView,
+            startOrigin: NSPoint,
+            targetOrigin: NSPoint,
+            duration: TimeInterval
+        ) {
+            self.owner = owner
+            self.scrollView = scrollView
+            self.startOrigin = startOrigin
+            self.targetOrigin = targetOrigin
+            self.startTime = CACurrentMediaTime()
+            self.duration = duration
+            self.lastWrittenOrigin = startOrigin
+        }
+
+        func start() -> Bool {
+            guard let owner, owner.window != nil else { return false }
+            let link = owner.displayLink(target: self, selector: #selector(tick(_:)))
+            displayLink = link
+            link.add(to: .main, forMode: .common)
+            return true
+        }
+
+        func cancel() {
+            displayLink?.invalidate()
+            displayLink = nil
+        }
+
+        @objc private func tick(_ link: CADisplayLink) {
+            guard let owner, owner.scrollAnimation === self else {
+                cancel()
+                return
+            }
+            guard owner.window != nil, let scrollView else {
+                owner.cancelScrollAnimation()
+                return
+            }
+            let elapsed = CACurrentMediaTime() - startTime
+            if !(duration > 0 && duration.isFinite && elapsed.isFinite && elapsed < duration) {
+                owner.finishScrollAnimation(self)
+                return
+            }
+            let clipView = scrollView.contentView
+            let p = PDFNearbyScroll.progress(elapsed: elapsed, duration: duration)
+            let next = PDFNearbyScroll.interpolate(from: startOrigin, to: targetOrigin, progress: p)
+            isApplyingStep = true
+            clipView.scroll(to: next)
+            scrollView.reflectScrolledClipView(clipView)
+            lastWrittenOrigin = clipView.bounds.origin
+            isApplyingStep = false
+        }
+    }
+
+    private var scrollAnimation: ScrollAnimationDriver?
+    private var pendingScrollRetry: Task<Void, Never>?
+    private weak var pendingScrollDocument: PDFDocument?
+    private var pendingScrollTargetID: UUID?
+    private static let maxPendingScrollRetries = 20
+
+    var hasActiveScrollAnimation: Bool {
+        scrollAnimation != nil || pendingScrollRetry != nil
+    }
+
+    private func stopScrollAnimation() {
+        guard let anim = scrollAnimation else { return }
+        scrollAnimation = nil
+        anim.cancel()
+    }
+
+    public func cancelScrollAnimation() {
+        pendingScrollRetry?.cancel()
+        pendingScrollRetry = nil
+        pendingScrollDocument = nil
+        pendingScrollTargetID = nil
+        stopScrollAnimation()
+    }
+
+    private func finishScrollAnimation(_ driver: ScrollAnimationDriver) {
+        guard scrollAnimation === driver else { return }
+        scrollAnimation = nil
+        driver.cancel()
+        guard let scrollView = driver.scrollView else { return }
+        let clipView = scrollView.contentView
+        let wasRestoring = isRestoringPosition
+        isRestoringPosition = true
+        driver.isApplyingStep = true
+        clipView.scroll(to: driver.targetOrigin)
+        scrollView.reflectScrolledClipView(clipView)
+        driver.lastWrittenOrigin = clipView.bounds.origin
+        driver.isApplyingStep = false
+        isRestoringPosition = wasRestoring
+        if !wasRestoring { reportSettledPosition() }
+    }
+
+    private func reportSettledPosition() {
+        scrollPositionDebounceWorkItem?.cancel()
+        scrollPositionDebounceWorkItem = nil
+        guard !isRestoringPosition, let pos = currentVisiblePosition() else { return }
+        lastScrollPositionUpdateTime = CACurrentMediaTime()
+        onPositionChanged?(pos.pageIndex, pos.pageOffsetY)
+    }
+
     public func scrollToCenter(target: PDFJumpTarget, animated: Bool = true) {
+        scrollToCenter(target: target, animated: animated, retryCount: 0)
+    }
+
+    private func scrollToCenter(target: PDFJumpTarget, animated: Bool, retryCount: Int) {
         guard let doc = document,
               target.pageIndex >= 0 && target.pageIndex < doc.pageCount,
-              let page = doc.page(at: target.pageIndex) else { return }
+              let page = doc.page(at: target.pageIndex) else {
+            cancelScrollAnimation()
+            return
+        }
 
-        // Always navigate to page first so that PDFKit loads/renders that page
+        cancelScrollAnimation()
         modeReturnPoint = nil
-        go(to: page)
 
         // If target bounds are empty or near-zero, treat as page jump (show top of page)
         if target.bounds.width <= 2 || target.bounds.height <= 2 {
+            let wasRestoring = isRestoringPosition
+            isRestoringPosition = true
+            go(to: page)
+            isRestoringPosition = wasRestoring
+            if !wasRestoring { reportSettledPosition() }
             return
         }
 
@@ -1536,42 +1680,113 @@ public final class InteractivePDFView: PDFView {
 
         guard let docView = documentView,
               let scrollView = activeScrollView else {
+            let wasRestoring = isRestoringPosition
+            isRestoringPosition = true
+            go(to: page)
+            isRestoringPosition = wasRestoring
+            if !wasRestoring { reportSettledPosition() }
             return
         }
         let clipView = scrollView.contentView
 
-        // If view has not finished layout (e.g. view just mounted or sheet dismissing), retry shortly
-        if clipView.bounds.height <= 10 || docView.bounds.height <= 10 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-                self?.scrollToCenter(target: target, animated: animated)
+        // If view has not finished layout (e.g. view just mounted or sheet dismissing),
+        // retry a bounded number of times and snap immediately once layout completes.
+        if clipView.bounds.height <= PDFNearbyScroll.minViewportHeight
+            || docView.bounds.height <= PDFNearbyScroll.minViewportHeight {
+            guard retryCount < Self.maxPendingScrollRetries else { return }
+            let targetID = target.id
+            pendingScrollDocument = doc
+            pendingScrollTargetID = targetID
+            pendingScrollRetry = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled,
+                      let self,
+                      let expectedDoc = self.pendingScrollDocument,
+                      self.document === expectedDoc,
+                      self.pendingScrollTargetID == targetID else { return }
+                self.pendingScrollRetry = nil
+                self.pendingScrollDocument = nil
+                self.pendingScrollTargetID = nil
+                self.scrollToCenter(target: target, animated: false, retryCount: retryCount + 1)
             }
             return
+        }
+
+        let isContinuous = displayMode == .singlePageContinuous
+        let wasRestoring = isRestoringPosition
+        if !isContinuous {
+            isRestoringPosition = true
+            go(to: page)
+            isRestoringPosition = wasRestoring
+            layoutDocumentView()
         }
 
         // The top line of the note in page coordinates is target.bounds.maxY
         let topPointInPage = CGPoint(x: target.bounds.midX, y: target.bounds.maxY)
         let topPointInView = convert(topPointInPage, from: page)
         let topPointInDoc = docView.convert(topPointInView, from: self)
+        guard topPointInDoc.x.isFinite, topPointInDoc.y.isFinite else {
+            isRestoringPosition = true
+            go(to: page)
+            isRestoringPosition = wasRestoring
+            if !wasRestoring { reportSettledPosition() }
+            return
+        }
 
         let viewHeight = clipView.bounds.height
-        let targetScrollY = topPointInDoc.y - viewHeight / 2.0
         let minY = docView.bounds.minY
         let maxY = max(minY, docView.bounds.maxY - viewHeight)
-        let clampedScrollY = min(maxY, max(minY, targetScrollY))
-        let targetPoint = NSPoint(x: clipView.bounds.origin.x, y: clampedScrollY)
+        let clampedScrollY = min(maxY, max(minY, topPointInDoc.y - viewHeight / 2.0))
+        let startOrigin = clipView.bounds.origin
+        let targetPoint = NSPoint(x: startOrigin.x, y: clampedScrollY)
+        let distance = abs(targetPoint.y - startOrigin.y)
 
-        let shouldAnimate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if distance <= PDFNearbyScroll.settleEpsilon {
+            if !wasRestoring { reportSettledPosition() }
+            return
+        }
+
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let shouldAnimate = isContinuous && PDFNearbyScroll.shouldAnimate(
+            distance: distance,
+            viewportHeight: viewHeight,
+            requestedAnimated: animated,
+            reduceMotion: reduceMotion,
+            isWindowReady: window != nil,
+            isRestoring: wasRestoring
+        )
+
         if shouldAnimate {
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.18
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                clipView.animator().setBoundsOrigin(targetPoint)
-            } completionHandler: {
-                scrollView.reflectScrolledClipView(clipView)
+            let duration = PDFNearbyScroll.duration(distance: distance, viewportHeight: viewHeight)
+            let driver = ScrollAnimationDriver(
+                owner: self,
+                scrollView: scrollView,
+                startOrigin: startOrigin,
+                targetOrigin: targetPoint,
+                duration: duration
+            )
+            scrollAnimation = driver
+            if !driver.start() {
+                scrollAnimation = nil
             }
         } else {
-            clipView.scroll(to: targetPoint)
+            // For distant jumps in continuous mode, prime the target page without emitting
+            // an intermediate top-of-page position callback, then align to the exact excerpt.
+            isRestoringPosition = true
+            var finalPoint = targetPoint
+            if isContinuous, !visiblePages.contains(page) {
+                go(to: page)
+                let refreshedView = convert(topPointInPage, from: page)
+                let refreshedDoc = docView.convert(refreshedView, from: self)
+                if refreshedDoc.y.isFinite {
+                    let refreshedY = min(maxY, max(minY, refreshedDoc.y - viewHeight / 2.0))
+                    finalPoint = NSPoint(x: clipView.bounds.origin.x, y: refreshedY)
+                }
+            }
+            clipView.scroll(to: finalPoint)
             scrollView.reflectScrolledClipView(clipView)
+            isRestoringPosition = wasRestoring
+            if !wasRestoring { reportSettledPosition() }
         }
     }
 
@@ -1656,10 +1871,21 @@ public final class InteractivePDFView: PDFView {
     }
 
     public override func scrollWheel(with event: NSEvent) {
+        cancelScrollAnimation()
         if event.type == .scrollWheel {
             super.scrollWheel(with: event)
         }
         onScroll?()
+    }
+
+    public override func magnify(with event: NSEvent) {
+        cancelScrollAnimation()
+        super.magnify(with: event)
+    }
+
+    public override func keyDown(with event: NSEvent) {
+        cancelScrollAnimation()
+        super.keyDown(with: event)
     }
 
     public override func hitTest(_ point: NSPoint) -> NSView? {
@@ -1683,6 +1909,7 @@ public final class InteractivePDFView: PDFView {
                 restorePosition(pageIndex: pending.pageIndex, pageOffsetY: pending.pageOffsetY)
             }
         } else {
+            cancelScrollAnimation()
             removeScrollerStyleObserver()
             removeScrollObserver()
             hideToolbar()
@@ -1690,6 +1917,7 @@ public final class InteractivePDFView: PDFView {
     }
 
     fileprivate func prepareForDocumentChange() {
+        cancelScrollAnimation()
         pageClickTask?.cancel()
         modeReturnPoint = nil
         if scrollPositionDebounceWorkItem != nil, !isRestoringPosition, let position = currentVisiblePosition() {
@@ -1708,6 +1936,7 @@ public final class InteractivePDFView: PDFView {
     }
 
     public func restorePosition(pageIndex: Int, pageOffsetY: CGFloat) {
+        cancelScrollAnimation()
         guard let doc = document, pageIndex >= 0, pageIndex < doc.pageCount,
               let page = doc.page(at: pageIndex) else { return }
 
@@ -1770,11 +1999,19 @@ public final class InteractivePDFView: PDFView {
                 self.selectionCursorOverlay?.needsDisplay = true
                 if let clip = self.pdfScrollView?.contentView {
                     let currentOrigin = clip.bounds.origin
+                    if let anim = self.scrollAnimation, !anim.isApplyingStep {
+                        if abs(currentOrigin.x - anim.lastWrittenOrigin.x) > PDFNearbyScroll.settleEpsilon
+                            || abs(currentOrigin.y - anim.lastWrittenOrigin.y) > PDFNearbyScroll.settleEpsilon {
+                            self.cancelScrollAnimation()
+                        }
+                    }
                     if let last = self.lastClipOrigin {
                         if currentOrigin != last {
                             self.lastClipOrigin = currentOrigin
-                            self.onScroll?()
-                            if !self.isRestoringPosition {
+                            if self.scrollAnimation?.isApplyingStep != true {
+                                self.onScroll?()
+                            }
+                            if !self.isRestoringPosition && self.scrollAnimation == nil {
                                 let now = CACurrentMediaTime()
                                 if now - self.lastScrollPositionUpdateTime > 0.25 {
                                     self.lastScrollPositionUpdateTime = now
@@ -2742,6 +2979,7 @@ public final class InteractivePDFView: PDFView {
     }
 
     public override func mouseDown(with event: NSEvent) {
+        cancelScrollAnimation()
         pageClickTask?.cancel()
         let viewPoint = convert(event.locationInWindow, from: nil)
         Swift.print("[MouseDown] viewPoint=\(viewPoint) toolbarHidden=\(toolbarHostingView?.isHidden ?? true) toolbarFrame=\(toolbarHostingView?.frame ?? .zero)")

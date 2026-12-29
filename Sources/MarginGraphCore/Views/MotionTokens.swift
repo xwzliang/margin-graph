@@ -111,3 +111,54 @@ private struct MotionAnimationModifier<V: Equatable>: ViewModifier {
         )
     }
 }
+
+/// Shared thresholds, duration curve, and non-overshooting easing for nearby PDF jumps.
+public enum PDFNearbyScroll {
+    public static let maxAnimatedViewportMultiplier: CGFloat = 2.0
+    public static let minAnimatedDistance: CGFloat = 8.0
+    public static let minViewportHeight: CGFloat = 10.0
+    public static let settleEpsilon: CGFloat = 0.5
+    public static let minDuration: TimeInterval = 0.14
+    public static let maxDuration: TimeInterval = 0.24
+    public static let durationSlope: TimeInterval = 0.08
+
+    public static func shouldAnimate(
+        distance: CGFloat,
+        viewportHeight: CGFloat,
+        requestedAnimated: Bool,
+        reduceMotion: Bool,
+        isWindowReady: Bool,
+        isRestoring: Bool = false
+    ) -> Bool {
+        guard requestedAnimated, !reduceMotion, isWindowReady, !isRestoring,
+              viewportHeight > minViewportHeight,
+              distance.isFinite, viewportHeight.isFinite else {
+            return false
+        }
+        return distance > minAnimatedDistance && distance <= viewportHeight * maxAnimatedViewportMultiplier
+    }
+
+    public static func duration(distance: CGFloat, viewportHeight: CGFloat) -> TimeInterval {
+        guard viewportHeight > 0, distance.isFinite, viewportHeight.isFinite else {
+            return minDuration
+        }
+        let ratio = max(0, distance / viewportHeight)
+        return min(maxDuration, max(minDuration, minDuration + durationSlope * TimeInterval(ratio)))
+    }
+
+    /// Strictly monotonic cubic ease-out (0 -> 1) with zero overshoot.
+    public static func progress(elapsed: TimeInterval, duration: TimeInterval) -> CGFloat {
+        guard duration > 0, elapsed.isFinite, duration.isFinite else { return 1 }
+        let t = max(0, min(1, elapsed / duration))
+        let inv = 1 - t
+        return CGFloat(1 - inv * inv * inv)
+    }
+
+    public static func interpolate(from start: CGPoint, to target: CGPoint, progress: CGFloat) -> CGPoint {
+        let clamped = max(0, min(1, progress))
+        return CGPoint(
+            x: start.x + (target.x - start.x) * clamped,
+            y: start.y + (target.y - start.y) * clamped
+        )
+    }
+}
