@@ -6686,42 +6686,89 @@ extension MobileTests {
     XCTAssertEqual(app.buttons["Active recall"].frame.width, fittedWidth, accuracy: 3)
     openNotebookActions(app)
     tap("New card")
+    let editor = app.navigationBars["New card"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 6), app.debugDescription)
     let form = app.collectionViews["cardEditor.form"].firstMatch
     XCTAssertTrue(form.waitForExistence(timeout: 6))
-    let inclusion = form.switches["Include in Child Map Learning"].firstMatch
-    // A short landscape sheet creates the Organize rows only after scrolling.
-    if !inclusion.exists { form.swipeUp() }
-    XCTAssertTrue(inclusion.waitForExistence(timeout: 6))
-    tap("Cancel")
-    canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.30)).doubleTap()
-    let title = app.textViews["Title"]
+    let title = form.textViews["Title"].firstMatch
     XCTAssertTrue(title.waitForExistence(timeout: 6), app.debugDescription)
     title.tap()
-    app.typeText("Practice helps us remember ideas")
-    tap("Save")
-    XCTAssertTrue(app.buttons["Practice helps us remember ideas"].waitForExistence(timeout: 6))
+    let cardTitle = "Practice helps us remember ideas"
+    title.typeText(cardTitle)
+    let done = app.buttons["cardEditor.finishTyping"].firstMatch
+    if done.exists && done.isHittable { done.tap() }
+    let inclusion = form.switches["Include in Child Map Learning"].firstMatch
+    // A short landscape sheet creates the Organize rows only after scrolling.
+    for _ in 0..<3 where !inclusion.exists { form.swipeUp() }
+    XCTAssertTrue(inclusion.waitForExistence(timeout: 6), app.debugDescription)
+    XCTAssertEqual(inclusion.value as? String, "1")
+    XCTAssertTrue(editor.buttons["Save"].isEnabled)
+    editor.buttons["Save"].tap()
+    let card = canvas.buttons[cardTitle].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 6))
     tap("Main map")
     XCTAssertTrue(app.buttons["Child Map Learning"].waitForExistence(timeout: 5), app.debugDescription)
-    XCTAssertFalse(app.buttons["Practice helps us remember ideas"].exists)
+    XCTAssertFalse(card.exists)
     tap("Mind maps")
     let child = choice("Child Map Learning")
     XCTAssertTrue(canvas.frame.contains(child.frame))
     child.tap()
     XCTAssertTrue(app.buttons["Main map"].waitForExistence(timeout: 5))
-    XCTAssertTrue(app.buttons["Practice helps us remember ideas"].waitForExistence(timeout: 5))
-    tap("Main map")
-    chooseStudyMode("Outline", in: app)
-    tap("Practice helps us remember ideas")
-    openSelectedEditor(app)
-    tap("Cancel")
-    chooseStudyMode("Map", in: app)
-    XCTAssertTrue(app.buttons["Practice helps us remember ideas"].waitForExistence(timeout: 5))
+    XCTAssertTrue(card.waitForExistence(timeout: 5))
+
+    // The outline belongs to the active layer. Select its row while the
+    // child map is open, even when a wide layout also shows the canvas.
+    let tablet = UIDevice.current.userInterfaceIdiom == .pad
+    let studyToolbar = app.descendants(matching: .any)["study.toolbar"].firstMatch
+    let outline = app.descendants(matching: .any)["notebook.outline"].firstMatch
+    let outlineField = outline.textFields["Search notes or #tag"].firstMatch
+    notebookSetting("Three View (3-View)", in: app)
+    if !tablet {
+      let toggle = studyToolbar.buttons["Toggle Outline"].firstMatch
+      XCTAssertTrue(toggle.waitForExistence(timeout: 5), app.debugDescription)
+      tapVisibleCenter(toggle, in: app)
+    }
+    XCTAssertTrue(outlineField.waitForExistence(timeout: 5), app.debugDescription)
+    let rowMatches = outline.descendants(matching: .any)
+      .matching(NSPredicate(format: "label == %@", cardTitle))
+    XCTAssertTrue(rowMatches.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+    guard let row = rowMatches.allElementsBoundByIndex
+      .first(where: { $0.isHittable && $0.frame.midX < outlineField.frame.maxX })
+    else {
+      XCTFail("Missing outline row for \(cardTitle)\n" + app.debugDescription)
+      return
+    }
+    tapVisibleCenter(row, in: app)
+    XCTAssertTrue(canvas.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)
+    let selected = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "selected == true"), object: card)
+    XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed, card.debugDescription)
+    let editCard = studyToolbar.buttons["Edit Card"].firstMatch
+    XCTAssertTrue(editCard.waitForExistence(timeout: 5) && editCard.isEnabled, app.debugDescription)
+    tapVisibleCenter(editCard, in: app)
+    let editNav = app.navigationBars["Edit Card"]
+    XCTAssertTrue(editNav.waitForExistence(timeout: 6), app.debugDescription)
+    let editTitle = app.collectionViews["cardEditor.form"].firstMatch.textViews["Title"].firstMatch
+    XCTAssertTrue(editTitle.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertEqual(editTitle.value as? String, cardTitle)
+    editNav.buttons["Cancel"].tap()
+    XCTAssertTrue(editNav.waitForNonExistence(timeout: 5), app.debugDescription)
+    notebookSetting("MindMap Only", in: app)
+    XCTAssertTrue(canvas.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)
     tap("Mind maps")
-    tap("Edit Child Map Learning")
+    let editLayer = choice("Edit Child Map Learning")
+    XCTAssertTrue(editLayer.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(canvas.frame.contains(editLayer.frame))
+    editLayer.tap()
     tap("Dissolve map")
-    tap("Dissolve")
-    XCTAssertTrue(app.buttons["Practice helps us remember ideas"].waitForExistence(timeout: 5))
-    XCTAssertTrue(app.buttons["Active recall"].exists)
+    let dissolveAlert = app.alerts["Dissolve this map?"]
+    XCTAssertTrue(dissolveAlert.waitForExistence(timeout: 5), app.debugDescription)
+    dissolveAlert.buttons["Dissolve"].tap()
+    XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(canvas.buttons["Active recall"].exists)
+    XCTAssertTrue(canvas.buttons["Child Map Learning"].exists)
     XCTAssertFalse(app.buttons["Main map"].exists)
   }
 }

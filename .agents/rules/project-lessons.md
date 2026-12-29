@@ -5838,3 +5838,6 @@ Build the two macOS products separately via `bash scripts/build-mac-bundle.sh re
 - **Map scrollbar hit testing on a fully visible axis**
   - The thumb size cap applies only when there is content to scroll. When the padded map fits, use the entire track length as the thumb so travel is zero. Drawing, hit testing and accessibility all depend on that value. Test drag offsets using points inside the capped thumb and test track clicks outside it separately.
   - On macOS an adjustable action can still appear in the accessibility tree after `.accessibilityHidden(true)`. Remove the inactive track from the hierarchy and keep a grabbed track alive through the end of its gesture.
+- **Child map UI tests**
+  - A fitted card can occupy a point that was empty before a layer switch. Double-tapping there can start inline editing of an existing card. Use the New card form for deterministic setup and verify that the active layer is selected.
+  - The outline lists cards from the current layer. Keep that layer open and scope queries to the outline or canvas when the same title appears in both panes.
