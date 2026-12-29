@@ -1172,7 +1172,7 @@ struct ShelfSortPicker: View {
         .fixedSize()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
-        .animation(.easeOut(duration: 0.14), value: recent)
+        .motionAnimation(MotionTokens.micro, value: recent)
     }
 
     private func segment(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -1470,7 +1470,7 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
             content(results, width: width)
             if selecting { batch() }
         }
-        .animation(.easeInOut(duration: 0.15), value: searching)
+        .motionAnimation(MotionTokens.micro, value: searching, reduceMotionFallback: MotionTokens.reduceMotionCrossfade)
         .onChange(of: searching) { _, active in
             if !active {
                 query = ""

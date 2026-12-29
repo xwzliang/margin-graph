@@ -90,7 +90,7 @@ public struct ZettelWorkspace: View {
                         }
                     }
                     .background(MarginNoteTheme.headerBarBackground.ignoresSafeArea(edges: .top))
-                    .animation(.easeInOut(duration: 0.15), value: isSearchPresented)
+                    .motionAnimation(MotionTokens.micro, value: isSearchPresented, reduceMotionFallback: MotionTokens.reduceMotionCrossfade)
                     rule
                 }
                 mirrorBanner?()

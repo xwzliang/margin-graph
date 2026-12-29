@@ -561,7 +561,7 @@ struct ReferenceShelf: View {
         }
       }
       .background(MarginNoteTheme.headerBarBackground)
-      .animation(.easeInOut(duration: 0.15), value: searchPresented)
+      .motionAnimation(MotionTokens.micro, value: searchPresented, reduceMotionFallback: MotionTokens.reduceMotionCrossfade)
       Divider()
       if files.tabs.isEmpty && !showingCitations {
         ReferenceLayout.emptyWorkspace { showingCitations = true }

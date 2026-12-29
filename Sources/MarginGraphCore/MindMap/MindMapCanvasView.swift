@@ -34,6 +34,7 @@ public struct MindMapCanvasView: View {
     public var isSearchActive: Bool
     private let expandedOnMap: Set<UUID>
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var linkEditorCard: NoteCard?
     @State private var viewport = CanvasViewport()
     @State private var panStart: CGPoint?
@@ -49,6 +50,10 @@ public struct MindMapCanvasView: View {
     @State private var dragTargets: MindMapDragTargets?
     @State private var lastDropTargetCheck: TimeInterval = 0
     @State private var dragLocations: [UUID: CGPoint] = [:]
+    @State private var previousFrames: [UUID: CGRect] = [:]
+    @State private var layoutProgress: CGFloat = 1.0
+    @State private var layoutAnimationID: Int = 0
+    @State private var pendingDropFrames: [UUID: CGRect]? = nil
     private let batchDatabase: Database?
     private let onBatch: (MapBatchChange) -> Void
     @State private var selecting = false
@@ -196,9 +201,12 @@ public struct MindMapCanvasView: View {
                     }
                 }
                 .onChange(of: expandedOnMap) { previous, expanded in
-                    rebuildCanvasCache()
+                    let oldFrames = displayFrames(layout: layoutResult)
+                    rebuildCanvasCache(animateFrom: oldFrames)
                     if let id = cardIDToCenter, let frame = layoutResult.frames[id] {
-                        viewport.center(on: frame)
+                        MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion || !hasInitialFitted) {
+                            viewport.center(on: frame)
+                        }
                         cardIDToCenter = nil
                     } else if expanded.isEmpty, cardIDToCenter == nil,
                               selectedCardID.map({ !layoutResult.visibleCardIDs.contains($0) }) ?? true,
@@ -206,13 +214,16 @@ public struct MindMapCanvasView: View {
                               let frame = layoutResult.frames[id] {
                         // The child just disappeared. Return to the one visible
                         // folded ancestor, even if the selection was cleared.
-                        viewport.center(on: frame)
+                        MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion || !hasInitialFitted) {
+                            viewport.center(on: frame)
+                        }
                     }
                 }
                 .onChange(of: cards) { _, newCards in
                     if let branchID, !newCards.contains(where: { $0.id == branchID }) { focusBranch(nil) }
-                    let oldFrames = layoutResult.frames
-                    rebuildCanvasCache()
+                    let oldFrames = pendingDropFrames ?? displayFrames(layout: layoutResult)
+                    pendingDropFrames = nil
+                    rebuildCanvasCache(animateFrom: hasInitialFitted ? oldFrames : nil)
                     if viewport.viewportSize.width < 50 && proxy.size.width > 50 {
                         viewport.viewportSize = proxy.size
                     }
@@ -221,7 +232,7 @@ public struct MindMapCanvasView: View {
                         let didMove = oldOrigin != nil && (abs(oldOrigin!.x - frame.origin.x) > 1.0 || abs(oldOrigin!.y - frame.origin.y) > 1.0)
                         if didMove || cardIDToCenter == selectedID {
                             cardIDToCenter = nil
-                            withAnimation(.easeInOut(duration: 0.25)) {
+                            MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion || !hasInitialFitted) {
                                 viewport.center(on: frame)
                             }
                         } else {
@@ -229,7 +240,7 @@ public struct MindMapCanvasView: View {
                             let screenRect = CGRect(origin: screenOrigin, size: CGSize(width: frame.width * viewport.zoomScale, height: frame.height * viewport.zoomScale))
                             let viewRect = CGRect(origin: .zero, size: viewport.viewportSize)
                             if viewport.viewportSize.width > 50, !viewRect.insetBy(dx: 40, dy: 40).contains(screenRect) {
-                                withAnimation(.easeInOut(duration: 0.25)) {
+                                MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion || !hasInitialFitted) {
                                     viewport.center(on: frame)
                                 }
                             }
@@ -289,7 +300,7 @@ public struct MindMapCanvasView: View {
                 .onChange(of: cardIDToCenter) { _, newID in
                     guard let newID else { return }
                     if let frame = layoutResult.frames[newID] {
-                        withAnimation(.easeInOut(duration: 0.25)) {
+                        MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion || !hasInitialFitted) {
                             viewport.center(on: frame)
                         }
                         cardIDToCenter = nil
@@ -334,6 +345,10 @@ public struct MindMapCanvasView: View {
                     dragLocations = [:]
                     draggingCardID = nil
                     hoverDrop = nil
+                    pendingDropFrames = nil
+                    previousFrames = [:]
+                    layoutProgress = 1
+                    layoutAnimationID &+= 1
                     viewportDebounceWorkItem?.perform()
                     viewportDebounceWorkItem = nil
                 }
@@ -355,7 +370,7 @@ public struct MindMapCanvasView: View {
                         let screenRect = CGRect(origin: screenOrigin, size: CGSize(width: frame.width * viewport.zoomScale, height: frame.height * viewport.zoomScale))
                         let viewRect = CGRect(origin: .zero, size: viewport.viewportSize)
                         if viewport.viewportSize.width > 50, !viewRect.insetBy(dx: 40, dy: 40).contains(screenRect) {
-                            withAnimation(.easeInOut(duration: 0.25)) {
+                            MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion || !hasInitialFitted) {
                                 viewport.center(on: frame)
                             }
                         }
@@ -363,17 +378,17 @@ public struct MindMapCanvasView: View {
                 }
                 .simultaneousGesture(magnifyGesture(proxy: proxy))
                 .onReceive(NotificationCenter.default.publisher(for: .marginGraphZoomIn)) { _ in
-                    withAnimation(.easeOut(duration: 0.10)) {
+                    MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion) {
                         viewport.zoomIn(factor: 1.20)
                     }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .marginGraphZoomOut)) { _ in
-                    withAnimation(.easeOut(duration: 0.10)) {
+                    MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion) {
                         viewport.zoomOut(factor: 1.20)
                     }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .marginGraphZoomReset)) { _ in
-                    withAnimation(.easeInOut(duration: 0.15)) {
+                    MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion) {
                         viewport.resetZoom()
                     }
                 }
@@ -452,25 +467,52 @@ public struct MindMapCanvasView: View {
                         )
                 )
 
-            // Tree connectors and links
-            Canvas { context, _ in
-                drawConnectors(context: &context, frames: frames, visible: layout.visibleCardIDs)
-            }
-            .allowsHitTesting(false)
+            // Tree connectors and note cards share one animatable progress scalar
+            // so branches and card frames never tear apart during fold/drop motion.
+            AnimatableMapContent(progress: layoutProgress) { progress in
+                let animating = progress < 0.9999 && !previousFrames.isEmpty
+                let drawFrames = animating
+                    ? MindMapFrameInterpolator.interpolate(
+                        from: previousFrames,
+                        to: frames,
+                        progress: progress
+                    ) { id in
+                        cardIndex[id]?.groupNoteId.flatMap { previousFrames[$0]?.origin ?? frames[$0]?.origin }
+                    }
+                    : frames
+                ZStack(alignment: .topLeading) {
+                    Canvas { context, _ in
+                        drawConnectors(
+                            context: &context,
+                            frames: drawFrames,
+                            visible: layout.visibleCardIDs,
+                            animating: animating
+                        )
+                    }
+                    .allowsHitTesting(false)
 
-            // Note Cards with Viewport Culling
-            ZStack(alignment: .topLeading) {
-                cardsView(visibleCards: visibleCards, frames: frames, staticFrames: layout.frames, canvasSize: proxy.size)
-            }
-            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
-            .accessibilityHidden(selecting)
-            .allowsHitTesting(!selecting)
-            .overlayPreferenceValue(MapSelectionBounds.self) { anchors in
-                if selecting {
-                    MapSelectionOverlay(cards: visibleCards, bounds: anchors, batch: batchDatabase.map {
-                        MapBatchActions(db: $0, layer: selectedMapLayerID, complete: onBatch)
-                    }, seed: selectionSeed) { selecting = false }
+                    // Note Cards with Viewport Culling
+                    ZStack(alignment: .topLeading) {
+                        cardsView(
+                            visibleCards: visibleCards,
+                            frames: drawFrames,
+                            staticFrames: layout.frames,
+                            canvasSize: proxy.size,
+                            appearingOpacity: animating ? max(0, min(1, progress)) : 1.0
+                        )
+                    }
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+                    .accessibilityHidden(selecting)
+                    .allowsHitTesting(!selecting)
+                    .overlayPreferenceValue(MapSelectionBounds.self) { anchors in
+                        if selecting {
+                            MapSelectionOverlay(cards: visibleCards, bounds: anchors, batch: batchDatabase.map {
+                                MapBatchActions(db: $0, layer: selectedMapLayerID, complete: onBatch)
+                            }, seed: selectionSeed) { selecting = false }
+                        }
+                    }
                 }
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
             }
 
             // Dedicated MindMap Card Floating Toolbar
@@ -541,11 +583,11 @@ public struct MindMapCanvasView: View {
                             x: proxy.size.width / 2 - point.x * viewport.zoomScale,
                             y: proxy.size.height / 2 - point.y * viewport.zoomScale)
                     } close: {
-                        withAnimation(.easeInOut(duration: 0.2)) { showMiniMap = false }
+                        MotionTokens.withMotion(MotionTokens.pane, reduceMotion: reduceMotion) { showMiniMap = false }
                     }
                 } else {
                     ShowOverviewButton {
-                        withAnimation(.easeInOut(duration: 0.2)) { showMiniMap = true }
+                        MotionTokens.withMotion(MotionTokens.pane, reduceMotion: reduceMotion) { showMiniMap = true }
                     }
                 }
             }
@@ -613,7 +655,13 @@ public struct MindMapCanvasView: View {
     }
 
     @ViewBuilder
-    private func cardsView(visibleCards: [NoteCard], frames: [UUID: CGRect], staticFrames: [UUID: CGRect], canvasSize: CGSize) -> some View {
+    private func cardsView(
+        visibleCards: [NoteCard],
+        frames: [UUID: CGRect],
+        staticFrames: [UUID: CGRect],
+        canvasSize: CGSize,
+        appearingOpacity: CGFloat = 1.0
+    ) -> some View {
         let visibleCanvasRect = CGRect(
             x: -viewport.panOffset.x / viewport.zoomScale,
             y: -viewport.panOffset.y / viewport.zoomScale,
@@ -695,6 +743,7 @@ public struct MindMapCanvasView: View {
                     }
                 }
                 .mapCardEmphasis(dragging: isBeingDragged, dimmed: isSearching && !isMatch)
+                .opacity((appearingOpacity < 0.999 && previousFrames[card.id] == nil) ? appearingOpacity : 1.0)
                 .scaleEffect(viewport.zoomScale, anchor: .topLeading)
                 .frame(width: frame.width * viewport.zoomScale, height: (frame.height + extraHeight) * viewport.zoomScale, alignment: .topLeading)
                 .zIndex(isBeingDragged || editingCardTitleID == card.id ? 100 : (isCurrentMatch ? 90 : (isCardSelected ? 60 : (isTargeted ? 50 : 1))))
@@ -798,13 +847,13 @@ public struct MindMapCanvasView: View {
             }
 
             MapZoomControls(scale: viewport.zoomScale) {
-                withAnimation(.easeOut(duration: 0.10)) { viewport.zoomOut(factor: 1.20) }
+                MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion) { viewport.zoomOut(factor: 1.20) }
             } reset: {
-                withAnimation(.easeInOut(duration: 0.15)) { viewport.resetZoom() }
+                MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion) { viewport.resetZoom() }
             } zoomIn: {
-                withAnimation(.easeOut(duration: 0.10)) { viewport.zoomIn(factor: 1.20) }
+                MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion) { viewport.zoomIn(factor: 1.20) }
             } fit: {
-                withAnimation(.easeInOut(duration: 0.15)) {
+                MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion) {
                     viewport.zoomToFit(nodes: Array(layoutResult.frames.values))
                 }
             }
@@ -815,8 +864,9 @@ public struct MindMapCanvasView: View {
 
     private func toggleFold(_ id: UUID, _ folded: Bool) {
         guard branchID != nil else { onToggleFold(id, folded); return }
+        let oldFrames = displayFrames(layout: layoutResult)
         if folded { branchFolds.insert(id) } else { branchFolds.remove(id) }
-        rebuildCanvasCache()
+        rebuildCanvasCache(animateFrom: oldFrames)
     }
 
     private func focusBranch(_ id: UUID?) {
@@ -825,20 +875,25 @@ public struct MindMapCanvasView: View {
         branchID = id
         showingMapLayers = false
         rebuildCanvasCache()
+        let shouldAnimate = hasInitialFitted && !reduceMotion
         if let id, let root = layoutResult.frames[id] {
-            viewport.zoomToFit(nodes: Array(layoutResult.frames.values))
-            if viewport.zoomScale < 0.6 {
-                viewport.zoomScale = 0.8
-                viewport.center(on: root)
+            MotionTokens.withMotion(MotionTokens.camera, reduceMotion: !shouldAnimate) {
+                viewport.zoomToFit(nodes: Array(layoutResult.frames.values))
+                if viewport.zoomScale < 0.6 {
+                    viewport.zoomScale = 0.8
+                    viewport.center(on: root)
+                }
             }
         } else if let savedViewport {
-            viewport.panOffset = savedViewport.panOffset
-            viewport.zoomScale = savedViewport.zoomScale
+            MotionTokens.withMotion(MotionTokens.camera, reduceMotion: !shouldAnimate) {
+                viewport.panOffset = savedViewport.panOffset
+                viewport.zoomScale = savedViewport.zoomScale
+            }
             self.savedViewport = nil
         }
     }
 
-    private func rebuildCanvasCache() {
+    private func rebuildCanvasCache(animateFrom oldFrames: [UUID: CGRect]? = nil) {
         let layer = MindMapLayers.cards(in: selectedMapLayerID, all: cards)
         let focus = MapFocus(branchID, in: layer, folded: branchFolds)
         trail = focus?.path ?? []
@@ -853,6 +908,30 @@ public struct MindMapCanvasView: View {
         branchGeometry = MindMapBranchGeometry.build(cards: displayed, frames: layoutResult.frames, visible: layoutResult.visibleCardIDs)
         contentBounds = layoutResult.frames.values.reduce(CGRect.null) { $0.union($1) }
         rebuildReferenceCache()
+
+        if let oldFrames,
+           !oldFrames.isEmpty,
+           hasInitialFitted,
+           MotionTokens.shouldAnimateStructure(
+               visibleCardCount: layoutResult.visibleCardIDs.count,
+               reduceMotion: reduceMotion
+           ),
+           oldFrames != layoutResult.frames {
+            previousFrames = oldFrames
+            layoutProgress = 0
+            layoutAnimationID &+= 1
+            let token = layoutAnimationID
+            DispatchQueue.main.async {
+                guard layoutAnimationID == token else { return }
+                MotionTokens.withMotion(MotionTokens.structure, reduceMotion: reduceMotion) {
+                    layoutProgress = 1
+                }
+            }
+        } else {
+            layoutAnimationID &+= 1
+            previousFrames = [:]
+            layoutProgress = 1
+        }
     }
 
     private var displayedReferenceLinks: [CardLink] {
@@ -871,7 +950,9 @@ public struct MindMapCanvasView: View {
         selectedMapLayerID = id
         showingMapLayers = false
         rebuildCanvasCache()
-        viewport.zoomToFit(nodes: Array(layoutResult.frames.values))
+        MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion || !hasInitialFitted) {
+            viewport.zoomToFit(nodes: Array(layoutResult.frames.values))
+        }
     }
 
     private var mainMindMapHeader: some View {
@@ -912,7 +993,23 @@ public struct MindMapCanvasView: View {
                     y: start.y + value.translation.height
                 )
             }
-            .onEnded { _ in panStart = nil }
+            .onEnded { value in
+                let inertia = MindMapFrameInterpolator.clampedPanInertia(
+                    translation: value.translation,
+                    predictedEndTranslation: value.predictedEndTranslation
+                )
+                if inertia != .zero, !reduceMotion {
+                    let target = CGPoint(
+                        x: viewport.panOffset.x + inertia.width,
+                        y: viewport.panOffset.y + inertia.height
+                    )
+                    // Critically damped (no overshoot); cancelled instantly by next drag.
+                    withAnimation(.spring(response: 0.36, dampingFraction: 1.0)) {
+                        viewport.panOffset = target
+                    }
+                }
+                panStart = nil
+            }
     }
 
     private func displayFrames(layout: TreeLayoutResult) -> [UUID: CGRect] {
@@ -967,11 +1064,35 @@ public struct MindMapCanvasView: View {
                 }
 
                 let point = viewport.screenToCanvas(value.location)
+                let releaseFrames = displayFrames(layout: layoutResult)
                 if let drop = dragTargets?.drop(at: point, frames: staticFrames, scale: viewport.zoomScale),
                    let onDropBranch {
+                    pendingDropFrames = releaseFrames
                     onDropBranch(card.id, drop, selectedMapLayerID, staticFrames)
+                    dragLocations[card.id] = nil
+                } else {
+                    // Smoothly settle card back to its resting slot on invalid drop.
+                    let restingFrames = layoutResult.frames
+                    dragLocations[card.id] = nil
+                    if MotionTokens.shouldAnimateStructure(
+                        visibleCardCount: layoutResult.visibleCardIDs.count,
+                        reduceMotion: reduceMotion
+                    ) {
+                        previousFrames = releaseFrames
+                        layoutProgress = 0
+                        layoutAnimationID &+= 1
+                        let token = layoutAnimationID
+                        DispatchQueue.main.async {
+                            guard layoutAnimationID == token else { return }
+                            MotionTokens.withMotion(MotionTokens.structure, reduceMotion: reduceMotion) {
+                                layoutProgress = 1
+                            }
+                        }
+                    } else if restingFrames != releaseFrames {
+                        previousFrames = [:]
+                        layoutProgress = 1
+                    }
                 }
-                dragLocations[card.id] = nil
                 draggingCardID = nil
                 hoverDrop = nil
             }
@@ -980,7 +1101,8 @@ public struct MindMapCanvasView: View {
     private func drawConnectors(
         context: inout GraphicsContext,
         frames: [UUID: CGRect],
-        visible: Set<UUID>
+        visible: Set<UUID>,
+        animating: Bool = false
     ) {
         let isSearching = isSearchActive && !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
@@ -991,7 +1113,7 @@ public struct MindMapCanvasView: View {
         context.translateBy(x: viewport.panOffset.x, y: viewport.panOffset.y)
         context.scaleBy(x: viewport.zoomScale, y: viewport.zoomScale)
         for resting in branchGeometry {
-            let moving = draggingCardID == resting.sourceID || (draggingCardID != nil && draggingCardID == resting.targetID)
+            let moving = animating || draggingCardID == resting.sourceID || (draggingCardID != nil && draggingCardID == resting.targetID)
             let branch = moving ? resting.moving(frames: frames) : resting
             guard branch.intersects(visibleRect) else { continue }
             let sourceMatch = isSearching && (cardIndex[branch.sourceID].map { MindMapSearchMatcher.matches(card: $0, query: searchQuery, scope: searchScope) } ?? false)
@@ -1000,10 +1122,10 @@ public struct MindMapCanvasView: View {
             branch.draw(in: context, scale: viewport.zoomScale, dimmed: dimmed)
         }
 
-        // Geometry is independent of pan/zoom. Rebuild only incident links while dragging.
+        // Geometry is independent of pan/zoom. Rebuild only incident links while dragging or animating.
         let references = cachedReferences
         for link in references where visible.contains(link.sourceCardId) && visible.contains(link.targetCardId) {
-            let moving = draggingCardID == link.sourceCardId || draggingCardID == link.targetCardId
+            let moving = animating || draggingCardID == link.sourceCardId || draggingCardID == link.targetCardId
             guard let geometry = moving
                 ? ReferenceLinkGeometry.make(link: link, links: references, frames: frames)
                 : referenceGeometry[link.id] else { continue }

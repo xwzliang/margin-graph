@@ -105,6 +105,8 @@
 		CCABE5208A054B0DBD202220 /* TableOfContentsPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCABE5208A054B0DBD202221 /* TableOfContentsPopoverView.swift */; };
 		CCABE5208A054B0DBD202230 /* PDFOutlineItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCABE5208A054B0DBD202231 /* PDFOutlineItem.swift */; };
 		CCABE5208A054B0DBD202310 /* InWindowPopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCABE5208A054B0DBD202311 /* InWindowPopover.swift */; };
+		A1F071000000400080000001 /* MotionTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F071000000400080000002 /* MotionTokens.swift */; };
+		A1F071010000400080000001 /* MindMapFrameAnimation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F071010000400080000002 /* MindMapFrameAnimation.swift */; };
 		D1C700010000400080000001 /* DictionaryModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C700010000400080000002 /* DictionaryModels.swift */; };
 		D1C700020000400080000001 /* DictionaryProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C700020000400080000002 /* DictionaryProvider.swift */; };
 		D1C700030000400080000001 /* SQLiteDictionaryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C700030000400080000002 /* SQLiteDictionaryStore.swift */; };
@@ -325,6 +327,8 @@
 		CCABE5208A054B0DBD202221 /* TableOfContentsPopoverView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TableOfContentsPopoverView.swift; path = ../Sources/MarginGraphCore/PDF/TableOfContentsPopoverView.swift; sourceTree = "<group>"; };
 		CCABE5208A054B0DBD202231 /* PDFOutlineItem.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PDFOutlineItem.swift; path = ../Sources/MarginGraphCore/PDF/PDFOutlineItem.swift; sourceTree = "<group>"; };
 		CCABE5208A054B0DBD202311 /* InWindowPopover.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = InWindowPopover.swift; path = ../Sources/MarginGraphCore/Views/InWindowPopover.swift; sourceTree = "<group>"; };
+		A1F071000000400080000002 /* MotionTokens.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MotionTokens.swift; path = ../Sources/MarginGraphCore/Views/MotionTokens.swift; sourceTree = "<group>"; };
+		A1F071010000400080000002 /* MindMapFrameAnimation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MindMapFrameAnimation.swift; path = ../Sources/MarginGraphCore/MindMap/MindMapFrameAnimation.swift; sourceTree = "<group>"; };
 		D1C700010000400080000002 /* DictionaryModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DictionaryModels.swift; path = ../Sources/MarginGraphCore/Dictionary/DictionaryModels.swift; sourceTree = "<group>"; };
 		D1C700020000400080000002 /* DictionaryProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DictionaryProvider.swift; path = ../Sources/MarginGraphCore/Dictionary/DictionaryProvider.swift; sourceTree = "<group>"; };
 		D1C700030000400080000002 /* SQLiteDictionaryStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SQLiteDictionaryStore.swift; path = ../Sources/MarginGraphCore/Dictionary/SQLiteDictionaryStore.swift; sourceTree = "<group>"; };
@@ -663,6 +667,8 @@
 				CCABE5208A054B0DBD202221 /* TableOfContentsPopoverView.swift */,
 				CCABE5208A054B0DBD202231 /* PDFOutlineItem.swift */,
 				CCABE5208A054B0DBD202311 /* InWindowPopover.swift */,
+				A1F071000000400080000002 /* MotionTokens.swift */,
+				A1F071010000400080000002 /* MindMapFrameAnimation.swift */,
 				D1C700010000400080000002 /* DictionaryModels.swift */,
 				D1C700020000400080000002 /* DictionaryProvider.swift */,
 				D1C700030000400080000002 /* SQLiteDictionaryStore.swift */,
@@ -1011,6 +1017,8 @@
 				CCABE5208A054B0DBD202220 /* TableOfContentsPopoverView.swift in Sources */,
 				CCABE5208A054B0DBD202230 /* PDFOutlineItem.swift in Sources */,
 				CCABE5208A054B0DBD202310 /* InWindowPopover.swift in Sources */,
+				A1F071000000400080000001 /* MotionTokens.swift in Sources */,
+				A1F071010000400080000001 /* MindMapFrameAnimation.swift in Sources */,
 				D1C700010000400080000001 /* DictionaryModels.swift in Sources */,
 				D1C700020000400080000001 /* DictionaryProvider.swift in Sources */,
 				D1C700030000400080000001 /* SQLiteDictionaryStore.swift in Sources */,

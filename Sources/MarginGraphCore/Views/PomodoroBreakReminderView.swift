@@ -34,7 +34,7 @@ public struct PomodoroBreakReminderOverlay: ViewModifier {
                     .zIndex(900)
                 }
             }
-            .animation(.easeInOut(duration: 0.18), value: shouldShow)
+            .motionAnimation(MotionTokens.pane, value: shouldShow, reduceMotionFallback: MotionTokens.reduceMotionCrossfade)
     }
 }
 

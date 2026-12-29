@@ -176,18 +176,19 @@ private struct MapScrollbar: View {
     @State private var recentlyScrolled = false
     @State private var fadeTask: Task<Void, Never>?
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func coordinate(_ point: CGPoint) -> CGFloat { vertical ? point.y : point.x }
 
     private func flashIndicator() {
         fadeTask?.cancel()
         if !recentlyScrolled {
-            withAnimation(.easeOut(duration: 0.12)) { recentlyScrolled = true }
+            MotionTokens.withMotion(MotionTokens.micro, reduceMotion: reduceMotion) { recentlyScrolled = true }
         }
         fadeTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.35)) { recentlyScrolled = false }
+            MotionTokens.withMotion(.easeOut(duration: 0.35), reduceMotion: reduceMotion) { recentlyScrolled = false }
         }
     }
 
@@ -230,7 +231,7 @@ private struct MapScrollbar: View {
         .onTapGesture { point in
             let location = coordinate(point)
             guard !(track.offset...track.offset + track.thumb).contains(location) else { return }
-            withAnimation(.easeInOut(duration: 0.15)) { move(track.origin(for: location)) }
+            MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion) { move(track.origin(for: location)) }
         }
         .allowsHitTesting(active || track.travel > 0)
         .accessibilityElement(children: .ignore)

@@ -4314,6 +4314,7 @@ struct WorkspaceDocumentTabs: View {
 
 struct StudyWorkspaceView: View {
     @ObservedObject var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var pdfWidth: CGFloat? = nil
     @State private var savedSplitPDFWidth: CGFloat? = nil
@@ -4631,7 +4632,7 @@ struct StudyWorkspaceView: View {
                     try? await Task.sleep(nanoseconds: 100_000_000)
                     guard !Task.isCancelled else { return }
                     if isDraggingSplitDivider {
-                        withAnimation(.easeOut(duration: 0.12)) {
+                        MotionTokens.withMotion(MotionTokens.micro, reduceMotion: reduceMotion) {
                             self.pdfWidth = candidatePDF
                         }
                     }
@@ -4643,7 +4644,7 @@ struct StudyWorkspaceView: View {
 
                 if let liveX = liveDividerX {
                     let finalPDF = min(max(minPDF, totalWidth - liveX), maxPDF)
-                    withAnimation(.easeOut(duration: 0.12)) {
+                    MotionTokens.withMotion(MotionTokens.micro, reduceMotion: reduceMotion) {
                         self.pdfWidth = finalPDF
                     }
                 }
@@ -4667,7 +4668,7 @@ struct StudyWorkspaceView: View {
             Button {
                 guard !isDraggingSplitDivider else { return }
                 savedSplitPDFWidth = currentPDFWidth
-                withAnimation(.easeInOut(duration: 0.2)) {
+                MotionTokens.withMotion(MotionTokens.pane, reduceMotion: reduceMotion) {
                     model.selectWorkspaceMode(.readerOnly)
                 }
             } label: {
@@ -4680,7 +4681,7 @@ struct StudyWorkspaceView: View {
             Button {
                 guard !isDraggingSplitDivider else { return }
                 savedSplitPDFWidth = currentPDFWidth
-                withAnimation(.easeInOut(duration: 0.2)) {
+                MotionTokens.withMotion(MotionTokens.pane, reduceMotion: reduceMotion) {
                     model.selectWorkspaceMode(.mindMapOnly)
                 }
             } label: {
@@ -4752,7 +4753,7 @@ struct StudyWorkspaceView: View {
     }
 
     private func restoreSplit() {
-        withAnimation(.easeInOut(duration: 0.2)) {
+        MotionTokens.withMotion(MotionTokens.pane, reduceMotion: reduceMotion) {
             model.selectWorkspaceMode(.splitView)
             if let savedSplitPDFWidth { pdfWidth = savedSplitPDFWidth }
         }
@@ -5105,7 +5106,7 @@ struct MarginGraphApp: App {
                             activeDatabaseName: model.activeDatabaseName,
                             onCapture: { model.capturingThought = true },
                             onSearch: {
-                                withAnimation(.easeInOut(duration: 0.15)) {
+                                MotionTokens.withMotion(MotionTokens.micro, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) {
                                     model.isShelfSearchPresented.toggle()
                                 }
                             },
@@ -5303,7 +5304,7 @@ struct MarginGraphApp: App {
                     Color.black.opacity(0.001)
                         .ignoresSafeArea()
                         .onTapGesture {
-                            withAnimation(.easeOut(duration: 0.12)) {
+                            MotionTokens.withMotion(MotionTokens.popoverExit, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) {
                                 isShowingSidebarMenu = false
                             }
                         }
@@ -5341,7 +5342,7 @@ struct MarginGraphApp: App {
                                     guide = true
                                 },
                                 onDismiss: {
-                                    withAnimation(.easeOut(duration: 0.12)) {
+                                    MotionTokens.withMotion(MotionTokens.popoverExit, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) {
                                         isShowingSidebarMenu = false
                                     }
                                 }
@@ -5354,9 +5355,12 @@ struct MarginGraphApp: App {
                         }
                     }
                     .zIndex(600)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomLeading)))
+                    .transition(MotionTokens.popoverTransition(
+                        anchor: .bottomLeading,
+                        reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                    ))
                     .onExitCommand {
-                        withAnimation(.easeOut(duration: 0.12)) {
+                        MotionTokens.withMotion(MotionTokens.popoverExit, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) {
                             isShowingSidebarMenu = false
                         }
                     }

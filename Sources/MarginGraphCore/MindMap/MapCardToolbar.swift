@@ -90,6 +90,8 @@ struct MapCardToolbar: View {
     let availableWidth: CGFloat
     let perform: (MapCardAction) -> Void
     @State private var choosingColor = false
+    @State private var appeared = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let colorNames = [
         "Yellow", "Green", "Blue", "Coral", "Purple", "Orange", "Slate", "Teal",
@@ -156,6 +158,17 @@ struct MapCardToolbar: View {
         .foregroundStyle(.white)
         .background(Color(white: 0.17).opacity(0.96), in: RoundedRectangle(cornerRadius: 7))
         .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
+        .scaleEffect(appeared || reduceMotion ? 1.0 : 0.96)
+        .opacity(appeared ? 1.0 : 0.0)
+        .animation(
+            MotionTokens.animation(
+                MotionTokens.popover,
+                reduceMotion: reduceMotion,
+                fallback: MotionTokens.reduceMotionCrossfade
+            ),
+            value: appeared
+        )
+        .onAppear { appeared = true }
         .contentShape(Rectangle())
         .buttonStyle(.plain)
         .onChange(of: compact) { _, _ in choosingColor = false }

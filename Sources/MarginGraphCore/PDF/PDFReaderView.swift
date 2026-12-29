@@ -1560,10 +1560,11 @@ public final class InteractivePDFView: PDFView {
         let clampedScrollY = min(maxY, max(minY, targetScrollY))
         let targetPoint = NSPoint(x: clipView.bounds.origin.x, y: clampedScrollY)
 
-        if animated {
+        let shouldAnimate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if shouldAnimate {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.18
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 clipView.animator().setBoundsOrigin(targetPoint)
             } completionHandler: {
                 scrollView.reflectScrolledClipView(clipView)

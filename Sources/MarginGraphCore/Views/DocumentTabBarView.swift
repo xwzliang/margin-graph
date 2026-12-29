@@ -16,6 +16,7 @@ public struct DocumentTabBarView: View {
     public var onAddDocument: (() -> Void)?
     public var onManageDocuments: (() -> Void)?
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingDocuments = false
     @State private var hoveredDocID: UUID? = nil
     @State private var tabContentWidth: CGFloat = 0
@@ -40,7 +41,7 @@ public struct DocumentTabBarView: View {
     private func scrollToActiveTab(proxy: ScrollViewProxy) {
         let matchingDoc = documents.first(where: { $0.id == activeDocument?.id || $0.md5 == activeDocument?.md5 })
         if let targetID = matchingDoc?.id {
-            withAnimation(.easeInOut(duration: 0.2)) {
+            MotionTokens.withMotion(MotionTokens.pane, reduceMotion: reduceMotion) {
                 proxy.scrollTo(targetID, anchor: .center)
             }
         }

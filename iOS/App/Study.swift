@@ -2949,6 +2949,7 @@ private struct ZoomCanvas<Content: View>: View {
   // Mount a buffer around the viewport. Geometry, navigation and drop
   // targets still use the complete map. Avoid rebuilding on each pan pixel.
   @Environment(\.displayScale) private var displayScale
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   private struct Pinch: Equatable {
     let point: CGPoint
     let location: UnitPoint
@@ -3188,7 +3189,9 @@ private struct ZoomCanvas<Content: View>: View {
           }
           .onChange(of: fitRequest) {
             guard !bounds.isNull else { return }
-            proxy.scrollTo("Map origin", anchor: geometry.anchor(center: fitCenter))
+            MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion || !viewportReady) {
+              proxy.scrollTo("Map origin", anchor: geometry.anchor(center: fitCenter))
+            }
           }
           .onChange(of: scale) { _, _ in
             if let wheelAnchor {
@@ -3196,7 +3199,9 @@ private struct ZoomCanvas<Content: View>: View {
                                at: wheelAnchor.pointer)
               if wheelFactor == nil { self.wheelAnchor = nil }
             } else if let zoomCenter {
-              proxy.scrollTo("Map origin", anchor: geometry.anchor(center: zoomCenter))
+              MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion || !viewportReady) {
+                proxy.scrollTo("Map origin", anchor: geometry.anchor(center: zoomCenter))
+              }
               self.zoomCenter = nil
             }
           }
@@ -3385,7 +3390,9 @@ private struct ZoomCanvas<Content: View>: View {
           if !cards.isEmpty && corners.fits && showsCanvasControls(lift: corners.lift) {
             MobileOverview(cards: cards, frames: frames, bounds: bounds, geometry: geometry,
                            position: position, corners: corners, target: target, setExpanded: { overviewExpanded = $0 }) { point in
-              proxy.scrollTo("Map origin", anchor: geometry.anchor(center: point))
+              MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion) {
+                proxy.scrollTo("Map origin", anchor: geometry.anchor(center: point))
+              }
             }
             .id(target?.id)
             .padding(.trailing, MapControlMetrics.leading)
@@ -3518,7 +3525,9 @@ private struct ZoomCanvas<Content: View>: View {
     let alignment = alignMatch
       ? MapCornerLayout.searchAlignment(height: geometry.viewport.height, cardHeight: rect.height * geometry.scale)
       : UnitPoint.center
-    proxy.scrollTo("Map origin", anchor: geometry.anchor(center: center, at: alignment))
+    MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion || !viewportReady) {
+      proxy.scrollTo("Map origin", anchor: geometry.anchor(center: center, at: alignment))
+    }
   }
 
   private func endArrangement() {

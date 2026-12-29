@@ -740,7 +740,7 @@ struct Bookshelf: View {
           }
         }
         .background(MarginNoteTheme.headerBarBackground)
-        .animation(.easeInOut(duration: 0.15), value: finding)
+        .motionAnimation(MotionTokens.micro, value: finding, reduceMotionFallback: MotionTokens.reduceMotionCrossfade)
         .onChange(of: finding) { _, active in
           if !active {
             query = ""

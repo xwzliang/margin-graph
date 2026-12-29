@@ -77,7 +77,7 @@ struct ReferencePage: View {
                 }
             }
             .background(MarginNoteTheme.headerBarBackground)
-            .animation(.easeInOut(duration: 0.15), value: isSearchPresented)
+            .motionAnimation(MotionTokens.micro, value: isSearchPresented, reduceMotionFallback: MotionTokens.reduceMotionCrossfade)
             .onChange(of: isSearchPresented) { _, presented in
                 if !presented {
                     search = ""

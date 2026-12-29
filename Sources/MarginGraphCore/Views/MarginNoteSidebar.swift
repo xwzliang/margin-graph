@@ -20,6 +20,7 @@ public struct MarginNoteSidebar: View {
     public var onCreateFolder: (() -> Void)?
     public var onSettings: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHoveringSettings = false
     @State private var isHoveringLibraries: Bool = false
 
@@ -110,7 +111,11 @@ public struct MarginNoteSidebar: View {
                 .onHover { isHoveringSettings = $0 }
 
                 Button {
-                    withAnimation(.easeOut(duration: 0.12)) {
+                    MotionTokens.withMotion(
+                        MotionTokens.popover,
+                        reduceMotion: reduceMotion,
+                        fallback: MotionTokens.reduceMotionCrossfade
+                    ) {
                         isMenuPresented.toggle()
                     }
                 } label: {
@@ -160,6 +165,7 @@ public struct SidebarActionCardView: View {
     public var onHelp: (() -> Void)?
     public var onDismiss: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hoveredItem: String? = nil
     @State private var showingRecentBackups: Bool = false
 
@@ -198,7 +204,7 @@ public struct SidebarActionCardView: View {
             if showingRecentBackups {
                 // Back button
                 Button {
-                    withAnimation(.easeInOut(duration: 0.12)) {
+                    MotionTokens.withMotion(MotionTokens.micro, reduceMotion: reduceMotion) {
                         showingRecentBackups = false
                     }
                 } label: {
@@ -356,7 +362,7 @@ public struct SidebarActionCardView: View {
                 // Libraries Submenu (if any)
                 if !libraries.isEmpty || !recentBackupPaths.isEmpty {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.12)) {
+                        MotionTokens.withMotion(MotionTokens.micro, reduceMotion: reduceMotion) {
                             showingRecentBackups = true
                         }
                     } label: {

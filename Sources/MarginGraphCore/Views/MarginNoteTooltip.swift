@@ -126,6 +126,7 @@ private struct TooltipLabel: View {
 public struct MarginNoteTooltipModifier: ViewModifier {
     public var text: String
     @Environment(\.tooltipContainerWidth) var containerWidth
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered: Bool = false
     @State private var buttonGlobalFrame: CGRect = .zero
 
@@ -190,7 +191,7 @@ public struct MarginNoteTooltipModifier: ViewModifier {
         let visible = isHovered && !text.isEmpty
         let button = content
             .onHover { hovering in
-                withAnimation(.easeInOut(duration: 0.12)) {
+                MotionTokens.withMotion(MotionTokens.micro, reduceMotion: reduceMotion) {
                     isHovered = hovering
                 }
             }

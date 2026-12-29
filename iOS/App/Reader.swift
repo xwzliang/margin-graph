@@ -1646,6 +1646,7 @@ extension PDFView {
       // PDFKit's go(to:on:) first visits the page and refreshes annotations
       // at the intermediate offset. In a laid-out continuous document we
       // can scroll directly to the passage, just as the user would.
+      var smoothContinuousTarget: (UIScrollView, CGPoint)?
       UIView.performWithoutAnimation {
         let target = line.bounds.insetBy(dx: -12, dy: -16)
         if displayMode == .continuous, let scroll = view.documentView?.enclosingScroll,
@@ -1656,12 +1657,36 @@ extension PDFView {
             // Leave reading room below the first line. Scrolling just its
             // bounds can put the excerpt behind the page badge at the foot.
             rect.size.height = max(rect.height, scroll.bounds.height * 0.78)
-            scroll.scrollRectToVisible(rect.intersection(content), animated: false)
+            let clamped = rect.intersection(content)
+            let minY = -scroll.adjustedContentInset.top
+            let maxY = max(minY, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+            let currentY = scroll.contentOffset.y
+            let desiredY: CGFloat
+            if clamped.minY < currentY {
+              desiredY = clamped.minY
+            } else if clamped.maxY > currentY + scroll.bounds.height {
+              desiredY = clamped.maxY - scroll.bounds.height
+            } else {
+              desiredY = currentY
+            }
+            let targetY = min(maxY, max(minY, desiredY))
+            let distance = abs(targetY - currentY)
+            // Smoothly glide short nearby jumps; keep distant jumps instant to avoid flying past blank pages.
+            if distance > 8, distance <= scroll.bounds.height * 2.0, !UIAccessibility.isReduceMotionEnabled {
+              smoothContinuousTarget = (scroll, CGPoint(x: scroll.contentOffset.x, y: targetY))
+            } else {
+              scroll.scrollRectToVisible(clamped, animated: false)
+            }
             return
           }
         }
         if view.currentPage !== page { view.go(to: page) }
         view.go(to: target, on: page)
+      }
+      if let (scroll, offset) = smoothContinuousTarget {
+        UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+          scroll.setContentOffset(offset, animated: false)
+        }
       }
       if self.page != line.page { self.page = line.page }
       MapSelectionSample.navigate(card.id, view: view, page: page, rect: line.bounds)

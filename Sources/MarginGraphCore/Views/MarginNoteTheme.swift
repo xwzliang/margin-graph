@@ -499,6 +499,8 @@ extension View {
     func mapCardEmphasis(dragging: Bool, dimmed: Bool) -> some View {
         opacity(dragging ? 0.78 : (dimmed ? 0.28 : 1))
             .shadow(color: dragging ? .black.opacity(0.25) : .clear, radius: 10, y: 5)
+            .motionAnimation(MotionTokens.micro, value: dragging)
+            .motionAnimation(MotionTokens.micro, value: dimmed)
     }
 
     func mapCardSurface(border: Color, selected: Bool) -> some View {
@@ -506,16 +508,18 @@ extension View {
         return background(MarginNoteTheme.cardBodyBackground)
             .clipShape(shape)
             .overlay {
-                if selected {
+                ZStack {
+                    shape.strokeBorder(border, lineWidth: 1)
+                        .opacity(selected ? 0 : 1)
                     shape.strokeBorder(MarginNoteTheme.cursorBlue, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
-                        .allowsHitTesting(false)
-                } else {
-                    shape.strokeBorder(border, lineWidth: 1).allowsHitTesting(false)
+                        .opacity(selected ? 1 : 0)
                 }
+                .allowsHitTesting(false)
             }
             .shadow(color: selected ? Color(red: 0.10, green: 0.40, blue: 0.85).opacity(0.20) : .black.opacity(0.14),
                     radius: selected ? 8 : 6, y: selected ? 4 : 3)
             .shadow(color: .black.opacity(0.06), radius: 1.5, y: 1)
+            .motionAnimation(MotionTokens.micro, value: selected)
             .contentShape(shape)
     }
 }

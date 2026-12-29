@@ -119,7 +119,9 @@ public struct InWindowPopoverContainer<Content: View>: View {
     #if os(macOS)
     @State private var keyMonitor: Any?
     #endif
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var height: CGFloat = 0
+    @State private var appeared = false
 
     public init(
         anchorFrame: CGRect,
@@ -177,6 +179,16 @@ public struct InWindowPopoverContainer<Content: View>: View {
             cornerRadius: cornerRadius,
             pointsDown: pointsDown
         )
+        let anchorPoint = MotionTokens.popoverAnchorUnitPoint(
+            arrowX: arrowX,
+            width: effectiveWidth,
+            pointsDown: pointsDown
+        )
+        let entranceAnimation = MotionTokens.animation(
+            MotionTokens.popover,
+            reduceMotion: reduceMotion,
+            fallback: MotionTokens.reduceMotionCrossfade
+        )
 
         ZStack(alignment: .topLeading) {
             // Dismissal backdrop
@@ -215,11 +227,17 @@ public struct InWindowPopoverContainer<Content: View>: View {
             .overlay(bubble.stroke(border, lineWidth: 0.8))
             .shadow(color: Color.black.opacity(0.10), radius: 6, x: 0, y: 3)
             .shadow(color: Color.black.opacity(0.14), radius: 18, x: 0, y: 8)
+            // Animate scale and opacity independently of clamped offset so edges never overshoot.
+            .scaleEffect(appeared || reduceMotion ? 1.0 : 0.96, anchor: anchorPoint)
+            .opacity(appeared ? 1.0 : 0.0)
+            .animation(entranceAnimation, value: appeared)
             .offset(x: left, y: top)
+            .transition(MotionTokens.popoverTransition(anchor: anchorPoint, reduceMotion: reduceMotion))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        #if os(macOS)
         .onAppear {
+            appeared = true
+            #if os(macOS)
             let owner = NSApp.keyWindow
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak owner] event in
                 if event.keyCode == 53, let owner, event.window === owner, owner.isKeyWindow,
@@ -231,7 +249,9 @@ public struct InWindowPopoverContainer<Content: View>: View {
                 }
                 return event
             }
+            #endif
         }
+        #if os(macOS)
         .onDisappear {
             if let monitor = keyMonitor {
                 NSEvent.removeMonitor(monitor)
