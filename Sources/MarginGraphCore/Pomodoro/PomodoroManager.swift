@@ -30,9 +30,10 @@ public final class PomodoroManager: ObservableObject {
             defaults.set(isEnabled, forKey: Self.enabledKey)
             if !isEnabled {
                 isBreakReminderPresented = false
+                isOnBreak = false
                 isSnoozed = false
                 elapsedSeconds = 0
-                activeTargetSeconds = TimeInterval(durationMinutes * 60)
+                activeTargetSeconds = defaultTargetSeconds
                 stopTimer()
             } else {
                 updateTimerState()
@@ -60,6 +61,7 @@ public final class PomodoroManager: ObservableObject {
 
     @Published public private(set) var elapsedSeconds: TimeInterval = 0
     @Published public private(set) var isBreakReminderPresented: Bool = false
+    @Published public private(set) var isOnBreak: Bool = false
     @Published public private(set) var isSnoozed: Bool = false
     @Published public private(set) var activeSessionStack: [UUID] = []
     @Published public private(set) var isAppActive: Bool = true
@@ -69,6 +71,7 @@ public final class PomodoroManager: ObservableObject {
     private let nowProvider: () -> Date
     private let autoScheduleTimer: Bool
     private var activeTargetSeconds: TimeInterval
+    private var debugTargetSecondsOverride: TimeInterval?
     private var lastTickDate: Date?
     nonisolated(unsafe) private var timer: Timer?
     nonisolated(unsafe) private var appLifecycleObservers: [NSObjectProtocol] = []
@@ -102,6 +105,17 @@ public final class PomodoroManager: ObservableObject {
         self.durationMinutes = resolvedDuration
         self.activeTargetSeconds = TimeInterval(resolvedDuration * 60)
 
+        #if DEBUG
+        if Self.allowsDebugTestOverrides,
+           let idx = CommandLine.arguments.firstIndex(of: "-pomodoroTestSeconds"),
+           idx + 1 < CommandLine.arguments.count,
+           let seconds = TimeInterval(CommandLine.arguments[idx + 1]),
+           seconds > 0 {
+            self.debugTargetSecondsOverride = seconds
+            self.activeTargetSeconds = seconds
+        }
+        #endif
+
         #if os(macOS)
         if observeSystemLifecycle {
             self.isAppActive = NSApp?.isActive ?? true
@@ -121,12 +135,26 @@ public final class PomodoroManager: ObservableObject {
         min(max(minutes, durationRange.lowerBound), durationRange.upperBound)
     }
 
+    #if DEBUG
+    private static var allowsDebugTestOverrides: Bool {
+        #if os(macOS)
+        return Bundle.main.bundleIdentifier == "local.margingraph.ui-test"
+        #else
+        return CommandLine.arguments.contains("-isolatedStudyTest")
+        #endif
+    }
+    #endif
+
+    private var defaultTargetSeconds: TimeInterval {
+        debugTargetSecondsOverride ?? TimeInterval(durationMinutes * 60)
+    }
+
     public var isReading: Bool {
         !activeSessionStack.isEmpty
     }
 
     public var isCountingDown: Bool {
-        isEnabled && isReading && isAppActive && !isBreakReminderPresented && !isSettingsPresented
+        isEnabled && isReading && isAppActive && !isBreakReminderPresented && !isOnBreak && !isSettingsPresented
     }
 
     public var remainingSeconds: TimeInterval {
@@ -143,6 +171,9 @@ public final class PomodoroManager: ObservableObject {
     public var statusDescription: String {
         if !isEnabled {
             return "Off"
+        }
+        if isOnBreak {
+            return "On a break"
         }
         if isBreakReminderPresented {
             return "Time for a break"
@@ -163,7 +194,14 @@ public final class PomodoroManager: ObservableObject {
         return "Starts automatically when reading (\(durationMinutes) min)"
     }
 
+    public var reminderTitle: String {
+        isOnBreak ? "On a Break" : "Time for a Break"
+    }
+
     public var reminderMessage: String {
+        if isOnBreak {
+            return "Step away briefly to rest your eyes and recharge. Choose I'm Back when you're ready to continue reading."
+        }
         if isSnoozed {
             return "Your \(Self.defaultSnoozeMinutes)-minute snooze is up. Step away briefly to rest your eyes and recharge."
         }
@@ -210,16 +248,27 @@ public final class PomodoroManager: ObservableObject {
     // MARK: - Actions
 
     public func takeBreak() {
+        isOnBreak = true
+        isBreakReminderPresented = true
+        isSnoozed = false
+        elapsedSeconds = 0
+        activeTargetSeconds = defaultTargetSeconds
+        stopTimer()
+    }
+
+    public func resumeFromBreak() {
+        isOnBreak = false
         isBreakReminderPresented = false
         isSnoozed = false
         elapsedSeconds = 0
-        activeTargetSeconds = TimeInterval(durationMinutes * 60)
-        lastTickDate = isCountingDown ? nowProvider() : nil
+        activeTargetSeconds = defaultTargetSeconds
+        lastTickDate = nil
         updateTimerState()
     }
 
     public func snooze(minutes: Int = PomodoroManager.defaultSnoozeMinutes) {
         let clamped = max(1, minutes)
+        isOnBreak = false
         isBreakReminderPresented = false
         isSnoozed = true
         elapsedSeconds = 0
@@ -229,10 +278,11 @@ public final class PomodoroManager: ObservableObject {
     }
 
     public func reset() {
+        isOnBreak = false
         isBreakReminderPresented = false
         isSnoozed = false
         elapsedSeconds = 0
-        activeTargetSeconds = TimeInterval(durationMinutes * 60)
+        activeTargetSeconds = defaultTargetSeconds
         lastTickDate = isCountingDown ? nowProvider() : nil
         updateTimerState()
     }
@@ -268,6 +318,7 @@ public final class PomodoroManager: ObservableObject {
 
     private func triggerBreakReminder() {
         stopTimer()
+        isOnBreak = false
         isBreakReminderPresented = true
         #if canImport(UIKit)
         UINotificationFeedbackGenerator().notificationOccurred(.success)

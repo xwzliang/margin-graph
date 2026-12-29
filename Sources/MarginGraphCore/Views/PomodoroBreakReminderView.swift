@@ -64,7 +64,7 @@ public struct PomodoroBreakReminderCard: View {
                 .accessibilityHidden(true)
 
             VStack(spacing: 6) {
-                Text("Time for a Break")
+                Text(manager.reminderTitle)
                     .font(.title3.bold())
                     .multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
@@ -78,23 +78,31 @@ public struct PomodoroBreakReminderCard: View {
 
             VStack(spacing: 8) {
                 Button {
-                    manager.takeBreak()
+                    if manager.isOnBreak {
+                        manager.resumeFromBreak()
+                    } else {
+                        manager.takeBreak()
+                    }
                 } label: {
-                    Text("Take a Break")
+                    Text(manager.isOnBreak ? "I'm Back" : "Take a Break")
                         .font(.body.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier(manager.isOnBreak ? "pomodoro.imBack" : "pomodoro.takeBreak")
 
-                Button {
-                    manager.snooze(minutes: PomodoroManager.defaultSnoozeMinutes)
-                } label: {
-                    Text("Remind in \(PomodoroManager.defaultSnoozeMinutes) min")
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                if !manager.isOnBreak {
+                    Button {
+                        manager.snooze(minutes: PomodoroManager.defaultSnoozeMinutes)
+                    } label: {
+                        Text("Remind in \(PomodoroManager.defaultSnoozeMinutes) min")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.bordered)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("pomodoro.snooze")
                 }
-                .buttonStyle(.bordered)
-                .keyboardShortcut(.cancelAction)
 
                 Button {
                     manager.isEnabled = false
@@ -111,6 +119,7 @@ public struct PomodoroBreakReminderCard: View {
         .frame(maxWidth: 340)
         .background(MarginNoteTheme.raised, in: RoundedRectangle(cornerRadius: 16))
         .shadow(color: .black.opacity(0.18), radius: 18, y: 6)
+        .animation(.easeInOut(duration: 0.16), value: manager.isOnBreak)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityIdentifier("pomodoro.breakReminder")

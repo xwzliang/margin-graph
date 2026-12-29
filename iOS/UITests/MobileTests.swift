@@ -15464,4 +15464,44 @@ extension MobileTests {
 
     app.buttons["Done"].firstMatch.tap()
   }
+
+  func testPomodoroBreakAndImBackFlow() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-isolatedStudyTest", "-sampleShelfFolders", "-cloudPickerTest",
+      "-pomodoroTestSeconds", "2"
+    ]
+    app.launch()
+
+    let sampleBook = app.buttons["book-Field notes"].firstMatch
+    XCTAssertTrue(sampleBook.waitForExistence(timeout: 15), app.debugDescription)
+    sampleBook.tap()
+
+    let takeBreakButton = app.buttons["pomodoro.takeBreak"].firstMatch
+    XCTAssertTrue(takeBreakButton.waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertTrue(app.staticTexts["Time for a Break"].exists)
+    XCTAssertTrue(app.buttons["pomodoro.snooze"].exists)
+    XCTAssertTrue(app.frame.contains(takeBreakButton.frame))
+    captureNotebookShelf("Pomodoro reminder popup iOS")
+
+    // Tapping "Take a Break" keeps the popup visible and switches to "I'm Back".
+    takeBreakButton.tap()
+    let imBackButton = app.buttons["pomodoro.imBack"].firstMatch
+    XCTAssertTrue(imBackButton.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(app.staticTexts["On a Break"].exists)
+    XCTAssertFalse(app.buttons["pomodoro.snooze"].exists)
+    XCTAssertFalse(app.buttons["pomodoro.takeBreak"].exists)
+    XCTAssertTrue(app.frame.contains(imBackButton.frame))
+    captureNotebookShelf("Pomodoro on a break iOS")
+
+    // Tapping "I'm Back" dismisses the popup and restarts the timer.
+    imBackButton.tap()
+    XCTAssertTrue(imBackButton.waitForNonExistence(timeout: 5), app.debugDescription)
+    XCTAssertFalse(app.staticTexts["On a Break"].exists)
+
+    // Restarted timer fires again automatically after the configured interval.
+    XCTAssertTrue(takeBreakButton.waitForExistence(timeout: 10), app.debugDescription)
+  }
 }

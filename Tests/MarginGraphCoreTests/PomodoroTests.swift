@@ -151,18 +151,41 @@ final class PomodoroTests: XCTestCase {
             XCTAssertTrue(manager.isBreakReminderPresented)
             XCTAssertTrue(manager.reminderMessage.contains("5-minute snooze"))
 
-            // Take a break resets session back to configured duration.
+            // Take a break keeps the popup visible, pauses countdown, and switches to "On a Break".
             manager.takeBreak()
-            XCTAssertFalse(manager.isBreakReminderPresented)
+            XCTAssertTrue(manager.isBreakReminderPresented)
+            XCTAssertTrue(manager.isOnBreak)
+            XCTAssertTrue(manager.shouldShowReminder(for: session))
             XCTAssertFalse(manager.isSnoozed)
+            XCTAssertFalse(manager.isCountingDown)
+            XCTAssertEqual(manager.reminderTitle, "On a Break")
+            XCTAssertEqual(manager.statusDescription, "On a break")
             XCTAssertEqual(manager.elapsedSeconds, 0, accuracy: 0.001)
             XCTAssertEqual(manager.remainingSeconds, 60, accuracy: 0.001)
 
-            // Disabling while reminder is visible dismisses and resets.
+            // Advancing while on break must not advance the timer.
+            manager.advance(by: 30)
+            XCTAssertEqual(manager.elapsedSeconds, 0, accuracy: 0.001)
+
+            // "I'm Back" dismisses the popup and restarts the timer for normal reading.
+            manager.resumeFromBreak()
+            XCTAssertFalse(manager.isBreakReminderPresented)
+            XCTAssertFalse(manager.isOnBreak)
+            XCTAssertTrue(manager.isCountingDown)
+            XCTAssertEqual(manager.elapsedSeconds, 0, accuracy: 0.001)
+            XCTAssertEqual(manager.remainingSeconds, 60, accuracy: 0.001)
+
+            // Timer restarts and can trigger the next break reminder normally.
             manager.advance(by: 60)
             XCTAssertTrue(manager.isBreakReminderPresented)
+            XCTAssertFalse(manager.isOnBreak)
+
+            // Disabling while on break dismisses and clears both flags.
+            manager.takeBreak()
+            XCTAssertTrue(manager.isOnBreak)
             manager.isEnabled = false
             XCTAssertFalse(manager.isBreakReminderPresented)
+            XCTAssertFalse(manager.isOnBreak)
             XCTAssertEqual(manager.elapsedSeconds, 0, accuracy: 0.001)
         }
     }
