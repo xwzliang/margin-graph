@@ -95,6 +95,7 @@ All agents working in this repository must strictly adhere to the guidelines and
 5. **Mandatory Post-Implementation UI & App Testing**: Whenever you finish implementing changes, you MUST launch the freshly built app using the **Live UI Testing with Computer Use** workflow above, interact with the application, click around, and test the functionality and UI yourself to verify everything is working properly before declaring completion. Never ask or rely on the user to test what you can verify yourself.
 6. **Boundary Containment for All Buttons, Menus & Popovers**: Whenever adding or modifying ANY button, menu, popover, or dropdown, you MUST explicitly verify and guarantee that it stays strictly inside the application window boundaries. Never use native unbounded controls (such as AppKit `Menu` / `NSMenu` or default `.popover(...)`) near window or split-pane edges (e.g. right/trailing side of toolbars) where rightward or outward expansion bleeds past the program window. Always use in-window popovers (`InWindowPopoverContainer`) with dynamic horizontal clamping or explicit boundary constraints, and visually verify in live app testing.
 7. **Mandatory Pre-Commit Benchmark & Layout Tests**: Two automated tests (`testMandatoryBenchmarkDocumentOpenAndCardClickSpeed` and `testMandatoryMindMapLayoutZeroOverlapsAndRootIgnored`) MUST pass before every commit: document opening / card click responsiveness (< 500ms / < 100ms) and mindmap zero-overlapping card layout verification with synthetic document root cards ignored. Commits are strictly prohibited if either test fails.
+8. **Mandatory Rebuild & Install Across Devices**: Whenever you finish an implementation (unless the user explicitly asks not to install or the change is strictly docs-only), you MUST rebuild and install the updated app across all available/connected devices: macOS (`/Applications/MarginGraph.app` via `bash scripts/install-mac-app.sh debug`) and all online paired iPhone/iPad devices (`xcrun devicectl list devices` + signed `generic/platform=iOS` build + `xcrun devicectl device install app`). Report any offline/skipped devices and clean up temporary `DerivedData` caches afterward to keep at least 3 GB free.
 
 
 ### Mandatory Lesson Maintenance
@@ -116,3 +117,20 @@ Keep the same signer and bundle identifier across builds. The script warns and u
 ## Commit Completed Fixes
 
 Commit fixes automatically after implementation, mandatory live UI verification, and both required pre-commit tests pass. Do not leave a verified fix uncommitted unless the user requests it.
+
+## Rebuild and Install Across Devices
+
+After completing and committing each implementation (unless the user asks not to install or the change does not affect app binaries):
+
+1. Check disk space with `df -h .` (keep at least 3 GB free; prune inactive simulator/device `DerivedData` caches first if needed).
+2. Rebuild, sign, and install the macOS app to `/Applications/MarginGraph.app`:
+   ```bash
+   bash scripts/install-mac-app.sh debug
+   ```
+3. List paired iOS/iPadOS devices with `xcrun devicectl list devices`.
+4. Build the signed universal iOS/iPadOS device app:
+   ```bash
+   xcodebuild -project iOS/MarginGraph.xcodeproj -scheme MarginGraph -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath .build/iOSDeviceDerivedData -allowProvisioningUpdates DEVELOPMENT_TEAM=D897V6R3XQ build
+   ```
+5. Install `.build/iOSDeviceDerivedData/Build/Products/Debug-iphoneos/MarginGraph.app` onto every online (`available`) paired device with `xcrun devicectl device install app --device <identifier> <app-path>`. Note any offline/unavailable devices in your final report.
+6. Remove `.build/iOSDeviceDerivedData` after installation completes to preserve Mac disk space.
