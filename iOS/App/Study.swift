@@ -301,9 +301,11 @@ struct Study: View {
   @Binding var outlineFilter: OutlineFilter
   @State private var drag = MapDrag()
   @State private var freeformDrag = FreeformDrag()
+  @State private var motion = MapFrameMotion()
   private var arranging: Bool { position.arranging }
   @State private var keys = MapKeyboardFocus()
   @State private var projection = MobileMapProjection.Cache()
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
@@ -357,8 +359,16 @@ struct Study: View {
           (frame.height + (jump.docked ? 0 : MapCardDock.height)) * zoom
         }
       } ?? 0
-      let commit: (UUID, MapDrop) -> Void = { edits?.dropBranch($0, $1, layout.frames) }
+      let commit: (UUID, MapDrop) -> Void = { id, drop in
+        motion.expectDrop(cardID: id, snapshot: snapshot, drag: freeformDrag, reduceMotion: reduceMotion)
+        edits?.dropBranch(id, drop, layout.frames)
+      }
+      let requestFold: (NoteCard) -> Void = { card in
+        motion.expectFold(card: card, snapshot: snapshot, drag: freeformDrag, reduceMotion: reduceMotion)
+        fold(card)
+      }
       let perform: (UUID, MapCardAction) -> Void = { id, action in
+        motion.clearRecentFoldAnchor()
         // Persist the field before the action reads the card or inserts
         // another note. Waiting for onDisappear would reverse undo order.
         position.finishPresentation()
@@ -376,6 +386,7 @@ struct Study: View {
         edits?.beginTitle(card)
       }
       let activate: (NoteCard) -> Void = { card in
+        motion.clearRecentFoldAnchor()
         position.finishPresentation()
         if toolbarID == card.id { keys.abandon() } else { keys.select() }
         select(card)
@@ -384,7 +395,7 @@ struct Study: View {
       ZoomCanvas(
         batch: edits?.batch, focused: edits?.focused ?? false, focusBranch: edits?.focusBranch,
         memory: viewportMemory, layoutInset: placement.inset, drag: drag, commit: commit, history: edits?.history ?? MapHistory(), browsing: edits == nil,
-        projection: snapshot, controlMetrics: metrics, actionRowID: actions, projectedRowID: passage ? actions : nil,
+        projection: snapshot, motion: motion, controlMetrics: metrics, actionRowID: actions, projectedRowID: passage ? actions : nil,
         keyboard: keys, keyAction: { key in
           guard let edits else { return }
           if key == .leaveBranch { edits.focusBranch(nil); return }
@@ -407,8 +418,12 @@ struct Study: View {
         width: width, height: height, selection: selection, search: search, searchJump: searchJump,
         zoom: $zoom, overviewExpanded: $overviewExpanded,
         freeform: freeform, toolbarID: $toolbarID, action: perform, position: position,
-        resetPosition: { edits?.move($0, nil) }, activate: activate,
+        resetPosition: { card in
+          motion.expectDrop(cardID: card.id, snapshot: snapshot, drag: freeformDrag, reduceMotion: reduceMotion)
+          edits?.move(card, nil)
+        }, activate: activate,
         deselect: {
+          motion.clearRecentFoldAnchor()
           position.finishPresentation()
           position.titleCard = nil
           toolbarID = nil
@@ -420,135 +435,199 @@ struct Study: View {
         scale, region in
         let title = position.titleCard
         let prepared = position.buffer.prepared.union(position.buffer.priority)
-        // Multi-selection and accessibility need every card's bounds.
+        let activeTransition = motion.transition(for: snapshot, reduceMotion: reduceMotion)
+        let previousFrames = activeTransition.previousFrames
+        let animatingLayout = !previousFrames.isEmpty
+        // Multi-selection and accessibility need every card's bounds. Keep
+        // cards in either endpoint mounted so fold/drop motion never churns rows.
+        let cameraShift0 = activeTransition.cameraShift
+        let previousRegion = region.offsetBy(dx: -cameraShift0.x, dy: -cameraShift0.y)
         let mounted = rows.count <= 80 || position.selecting || voiceOver || switchControl || assistiveTouch ? rows : rows.filter {
           $0.id == selection || $0.id == actions || $0.id == title?.id ||
+            $0.id == activeTransition.anchorID ||
             $0.id == freeformDrag.cardID || prepared.contains($0.id) ||
-            layout.frames[$0.id].map(region.intersects) == true
+            layout.frames[$0.id].map(region.intersects) == true ||
+            (animatingLayout && previousFrames[$0.id].map(previousRegion.intersects) == true)
         }
-        ZStack(alignment: .topLeading) {
-          MapConnectors(nodes: nodes, links: links, frames: layout.frames, drag: freeformDrag, scale: scale,
-                        searching: searching, matches: matchIDs)
-          MapRowActions(activate: activate, editTitle: editTitle, commit: commit) { handlers in
-            ForEach(mounted) { row in
-              if let r = layout.frames[row.id] {
-                let tint = MarginNoteTheme.cardColors(for: row.card.colorIndex)
-                let editing = title?.id == row.id
-                let canRename = edits != nil && !MindMapLayers.isAnchor(row.card) && !(freeform && arranging)
-                let highlighted = !position.selecting && (arranging ? toolbarID : selected) == row.id
-                let reusable = !highlighted && !editing && !arranging && !position.selecting &&
-                  !searching && matchIDs.isEmpty && dockID != row.id && freeformDrag.cardID == nil
-                MapRowSurface(snapshot: snapshot, id: row.id, revision: reusable ? nil : UUID(),
-                              editable: edits != nil, highlighted: highlighted) { highlighted in
-                  let startTitle = { handlers.editTitle(row.card) }
-                  let selectCard = { handlers.activate(row.card) }
-                  let label = MapCardLabel(card: row.card, headerTap: canRename ? selectCard : nil,
-                    headerDoubleTap: startTitle, firstHeaderTap: {
-                      guard !highlighted, !position.selecting else { return false }
-                      position.pendingTitleTap = row.id
-                      selectCard()
-                      return true
-                    }, finishHeaderTap: {
-                      guard position.pendingTitleTap == row.id else { return }
-                      position.pendingTitleTap = nil
-                      if selected == row.id {
-                        position.requestedCard = row.id
-                        position.focusRequest += 1
-                      }
-                    })
-                    .frame(width: r.width, alignment: .topLeading)
-                  let surface = label.mapCardSurface(border: tint.border, selected: highlighted)
-                  let selection = MapCardSelection(card: row.card, selected: highlighted,
-                    select: selectCard, editTitle: canRename ? startTitle : nil)
-                  Group {
-                    if editing {
-                      // The editor is pinned separately from the changing row buffer.
-                      Color.clear.allowsHitTesting(false)
-                    } else if freeform && arranging {
-                      surface.modifier(MovableCard(card: row.card, scale: scale, drag: freeformDrag,
-                        select: { toolbarID = row.id }, move: { delta in
-                          edits?.move(row.card, placement.destination(from: r.origin, drag: delta, scale: scale))
-                        }))
-                    } else {
-                      // Adding a dock must not replace the title gesture that
-                      // is still checking for a second tap.
-                      VStack(spacing: 0) {
-                        label.modifier(selection)
-                        if dockID == row.id {
-                          MapCardDock(color: row.card.colorIndex) { perform(row.id, $0) }
+        AnimatableMapContent(progress: activeTransition.progress) { progress in
+          let _ = motion.recordRendered(progress)
+          let interpolating = animatingLayout && progress < 0.9999
+          let clamped = max(0, min(1, progress))
+          let cameraShift = (interpolating && cameraShift0 != .zero)
+            ? CGPoint(x: cameraShift0.x * (1 - clamped), y: cameraShift0.y * (1 - clamped))
+            : .zero
+          let drawFrames = interpolating
+            ? MindMapFrameInterpolator.interpolate(
+                from: previousFrames,
+                to: layout.frames,
+                progress: progress
+              ) { id in
+                MapFrameMotion.fallbackOrigin(
+                  for: id,
+                  from: previousFrames,
+                  to: layout.frames,
+                  parents: activeTransition.fallbackParents
+                )
+              }
+            : layout.frames
+          let appearingOpacity = interpolating ? clamped : 1.0
+          ZStack(alignment: .topLeading) {
+            MapConnectors(nodes: nodes, links: links, frames: layout.frames,
+                          animatedFrames: interpolating ? drawFrames : nil,
+                          previousFrames: interpolating ? previousFrames : nil,
+                          appearingOpacity: appearingOpacity,
+                          drag: freeformDrag, scale: scale,
+                          searching: searching, matches: matchIDs)
+            MapRowActions(activate: activate, editTitle: editTitle, commit: commit) { handlers in
+              ForEach(mounted) { row in
+                if let r = drawFrames[row.id] {
+                  let staticFrame = layout.frames[row.id] ?? r
+                  let tint = MarginNoteTheme.cardColors(for: row.card.colorIndex)
+                  let editing = title?.id == row.id
+                  let canRename = edits != nil && !MindMapLayers.isAnchor(row.card) && !(freeform && arranging)
+                  let highlighted = !position.selecting && (arranging ? toolbarID : selected) == row.id
+                  let reusable = !highlighted && !editing && !arranging && !position.selecting &&
+                    !searching && matchIDs.isEmpty && dockID != row.id && freeformDrag.cardID == nil
+                  let cardOpacity = (interpolating && previousFrames[row.id] == nil) ? appearingOpacity : 1.0
+                  MapRowSurface(snapshot: snapshot, id: row.id, revision: reusable ? nil : UUID(),
+                                editable: edits != nil, highlighted: highlighted) { highlighted in
+                    let startTitle = { handlers.editTitle(row.card) }
+                    let selectCard = { handlers.activate(row.card) }
+                    let label = MapCardLabel(card: row.card, headerTap: canRename ? selectCard : nil,
+                      headerDoubleTap: startTitle, firstHeaderTap: {
+                        guard !highlighted, !position.selecting else { return false }
+                        position.pendingTitleTap = row.id
+                        selectCard()
+                        return true
+                      }, finishHeaderTap: {
+                        guard position.pendingTitleTap == row.id else { return }
+                        position.pendingTitleTap = nil
+                        if selected == row.id {
+                          position.requestedCard = row.id
+                          position.focusRequest += 1
                         }
-                      }.mapCardSurface(border: tint.border, selected: highlighted)
-                    }
-                  }
-                  .background {
-                    if highlighted && !editing && !arranging {
-                      GeometryReader { surface in
-                        let key = dockID == row.id ? MapSurface.docked(row.id) : .plain(row.id)
-                        Color.clear.preference(key: MapSurfaceHeight.self, value: [key: surface.size.height])
+                      })
+                      .frame(width: staticFrame.width, alignment: .topLeading)
+                    let surface = label.mapCardSurface(border: tint.border, selected: highlighted)
+                    let selection = MapCardSelection(card: row.card, selected: highlighted,
+                      select: selectCard, editTitle: canRename ? startTitle : nil)
+                    Group {
+                      if editing {
+                        // The editor is pinned separately from the changing row buffer.
+                        Color.clear.allowsHitTesting(false)
+                      } else if freeform && arranging {
+                        surface.modifier(MovableCard(card: row.card, scale: scale, drag: freeformDrag,
+                          select: { toolbarID = row.id },
+                          onStart: { motion.interruptForDrag() },
+                          onDrop: { translation, delta in
+                            motion.expectDrop(
+                              cardID: row.id,
+                              snapshot: snapshot,
+                              drag: freeformDrag,
+                              releaseOffset: delta,
+                              reduceMotion: reduceMotion
+                            )
+                            edits?.move(row.card, placement.destination(from: staticFrame.origin, drag: translation, scale: scale))
+                          },
+                          onCancel: { delta in
+                            motion.settleCancel(
+                              cardID: row.id,
+                              offset: delta,
+                              snapshot: snapshot,
+                              reduceMotion: reduceMotion
+                            )
+                          }))
+                      } else {
+                        // Adding a dock must not replace the title gesture that
+                        // is still checking for a second tap.
+                        VStack(spacing: 0) {
+                          label.modifier(selection)
+                          if dockID == row.id {
+                            MapCardDock(color: row.card.colorIndex) { perform(row.id, $0) }
+                          }
+                        }.mapCardSurface(border: tint.border, selected: highlighted)
                       }
                     }
-                  }
-                  .overlay {
-                    if !editing && matchIDs.contains(row.id) {
-                      MindMapMatchRing(current: search.current == row.id).allowsHitTesting(false)
+                    .background {
+                      if highlighted && !editing && !arranging {
+                        GeometryReader { surface in
+                          let key = dockID == row.id ? MapSurface.docked(row.id) : .plain(row.id)
+                          Color.clear.preference(key: MapSurfaceHeight.self, value: [key: surface.size.height])
+                        }
+                      }
                     }
+                    .overlay {
+                      if !editing && matchIDs.contains(row.id) {
+                        MindMapMatchRing(current: search.current == row.id).allowsHitTesting(false)
+                      }
+                    }
+                    .modifier(MapSelectionAnchor(id: row.id, active: position.selecting))
+                    .mapCardEmphasis(dragging: freeformDrag.cardID == row.id, dimmed: searching && !matchIDs.contains(row.id))
+                    .modifier(BranchDragSource(neighbors: neighbors[row.id], enabled: edits != nil && !editing && !freeform && !position.selecting, card: row.card, cards: visibleCards,
+                                               frames: layout.frames, drag: drag, commit: { handlers.commit($0, $1) }))
+                  }.equatable()
+                  .opacity(cardOpacity)
+                  .frame(width: r.width, height: r.height, alignment: .topLeading)
+                  .offset(x: r.minX, y: r.minY)
+                  .zIndex(freeformDrag.cardID == row.id ? 2 : 0).id(row.id)
+                  if !(freeform && arranging) && parents.contains(row.id) {
+                    // Keep the fold target independent of the card drag recognizer.
+                    let hit = min(72, max(26, 44 / scale))
+                    let center = placement.foldCenter(for: row.id, frame: r, hitSize: hit)
+                    Button { requestFold(row.card) } label: {
+                      MapFoldSymbol(accentColor: tint.accent, isFolded: row.card.isFolded, scale: scale)
+                        .scaleEffect(1 / scale)
+                        .frame(width: hit, height: hit).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(row.card.isFolded ? "Expand" : "Collapse")
+                    .disabled(row.requiredForSearch)
+                    .accessibilityHint(row.requiredForSearch ? "Expanded to show search matches" : "")
+                    .opacity(cardOpacity)
+                    .offset(x: center.x - hit / 2, y: center.y - hit / 2)
+                    .zIndex(1)
                   }
-                  .modifier(MapSelectionAnchor(id: row.id, active: position.selecting))
-                  .mapCardEmphasis(dragging: freeformDrag.cardID == row.id, dimmed: searching && !matchIDs.contains(row.id))
-                  .modifier(BranchDragSource(neighbors: neighbors[row.id], enabled: edits != nil && !editing && !freeform && !position.selecting, card: row.card, cards: visibleCards,
-                                             frames: layout.frames, drag: drag, commit: { handlers.commit($0, $1) }))
-                }.equatable()
-                .frame(width: r.width, height: r.height, alignment: .topLeading)
-                .offset(x: r.minX, y: r.minY)
-                .zIndex(freeformDrag.cardID == row.id ? 2 : 0).id(row.id)
-                if !(freeform && arranging) && parents.contains(row.id) {
-                  // Keep the fold target independent of the card drag recognizer.
-                  let hit = min(72, max(26, 44 / scale))
-                  let center = placement.foldCenter(for: row.id, frame: r, hitSize: hit)
-                  Button { fold(row.card) } label: {
-                    MapFoldSymbol(accentColor: tint.accent, isFolded: row.card.isFolded, scale: scale)
-                      .scaleEffect(1 / scale)
-                      .frame(width: hit, height: hit).contentShape(Rectangle())
-                  }
-                  .buttonStyle(.plain)
-                  .accessibilityLabel(row.card.isFolded ? "Expand" : "Collapse")
-                  .disabled(row.requiredForSearch)
-                  .accessibilityHint(row.requiredForSearch ? "Expanded to show search matches" : "")
-                  .offset(x: center.x - hit / 2, y: center.y - hit / 2)
-                  .zIndex(1)
                 }
               }
             }
-          }
-          // Recentring and keyboard insets change which rows are mounted.
-          // A disappearing field commits its draft, so keep one editor at
-          // the card's canvas coordinates for the entire editing session.
-          if let original = title, let r = layout.frames[original.id] {
-            VStack(spacing: 0) {
-              MapCardLabel(card: original, editing: original.title, finish: { value in
-                if position.titleCard?.id == original.id { position.titleCard = nil }
-                if let value, original.title != value { edits?.rename(original, value) }
-              })
-              .frame(width: r.width, alignment: .topLeading)
-              if dockID == original.id {
-                MapCardDock(color: original.colorIndex) { perform(original.id, $0) }
+            // Recentring and keyboard insets change which rows are mounted.
+            // A disappearing field commits its draft, so keep one editor at
+            // the card's canvas coordinates for the entire editing session.
+            if let original = title, let r = drawFrames[original.id] {
+              let staticFrame = layout.frames[original.id] ?? r
+              VStack(spacing: 0) {
+                MapCardLabel(card: original, editing: original.title, finish: { value in
+                  if position.titleCard?.id == original.id { position.titleCard = nil }
+                  if let value, original.title != value { edits?.rename(original, value) }
+                })
+                .frame(width: staticFrame.width, alignment: .topLeading)
+                if dockID == original.id {
+                  MapCardDock(color: original.colorIndex) { perform(original.id, $0) }
+                }
               }
-            }
-            .mapCardSurface(border: MarginNoteTheme.cardColors(for: original.colorIndex).border, selected: true)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-              if position.titleCard?.id == original.id { position.editorHeight = height }
-            }
-            .overlay {
-              if matchIDs.contains(original.id) {
-                MindMapMatchRing(current: search.current == original.id).allowsHitTesting(false)
+              .mapCardSurface(border: MarginNoteTheme.cardColors(for: original.colorIndex).border, selected: true)
+              .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                if position.titleCard?.id == original.id { position.editorHeight = height }
               }
+              .overlay {
+                if matchIDs.contains(original.id) {
+                  MindMapMatchRing(current: search.current == original.id).allowsHitTesting(false)
+                }
+              }
+              .frame(width: r.width, height: r.height, alignment: .topLeading)
+              .offset(x: r.minX, y: r.minY)
+              .zIndex(2).id(original.id)
             }
-            .frame(width: r.width, height: r.height, alignment: .topLeading)
-            .offset(x: r.minX, y: r.minY)
-            .zIndex(2).id(original.id)
           }
+          .offset(x: cameraShift.x, y: cameraShift.y)
         }
       }.id(viewportMemory.map(ObjectIdentifier.init))
+        .onChange(of: ObjectIdentifier(snapshot)) { _, _ in
+          motion.consumePending(for: snapshot, reduceMotion: reduceMotion)
+        }
+        .onChange(of: freeform) { motion.cancel() }
+        .onChange(of: reduceMotion) { _, reduced in if reduced { motion.cancel() } }
+        .onDisappear { motion.cancel() }
         .onChange(of: matchHeight, initial: true) { search.matchHeight = $1 }
         .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.assistiveTouchStatusDidChangeNotification)) { _ in
           assistiveTouch = UIAccessibility.isAssistiveTouchRunning
@@ -1304,6 +1383,383 @@ struct Editor: View {
   }
 }
 
+// Coordinates structural mind map frame interpolation (fold/unfold, drop/cancel
+// settle) so cards, fold buttons, and Canvas connectors share one progress scalar.
+@MainActor @Observable
+private final class MapFrameMotion {
+  struct ActiveTransition {
+    let previousFrames: [UUID: CGRect]
+    let progress: CGFloat
+    let fallbackParents: [UUID: UUID]
+    let cameraShift: CGPoint
+    let anchorID: UUID?
+  }
+
+  private enum PendingKind {
+    case fold(UUID, wasFolded: Bool)
+    case move(UUID)
+    case freeformDrop(UUID)
+  }
+
+  private struct Pending {
+    let kind: PendingKind
+    let sourceFrames: [UUID: CGRect]
+    let sourceCount: Int
+    let sourceSnapshot: MobileMapProjection
+    let sourceOrigin: CGPoint
+    let sourceScale: CGFloat
+    let sourceCameraShift: CGPoint
+
+    var foldAnchorID: UUID? {
+      if case .fold(let id, _) = kind { return id }
+      return nil
+    }
+
+    func matches(_ snapshot: MobileMapProjection) -> Bool {
+      guard sourceSnapshot !== snapshot else { return false }
+      switch kind {
+      case .fold(let id, let wasFolded):
+        return snapshot.visible.first(where: { $0.id == id })?.isFolded != wasFolded
+      case .move(let id):
+        guard let old = sourceFrames[id], let new = snapshot.placement.tree.frames[id] else {
+          return sourceFrames[id] != snapshot.placement.tree.frames[id]
+        }
+        return abs(old.minX - new.minX) > 0.5 || abs(old.minY - new.minY) > 0.5
+      case .freeformDrop:
+        return snapshot.source != sourceSnapshot.source
+      }
+    }
+  }
+
+  private(set) var previousFrames: [UUID: CGRect] = [:]
+  private(set) var progress: CGFloat = 1
+  private(set) var cameraShift: CGPoint = .zero
+  @ObservationIgnored private var activeFallbackParents: [UUID: UUID] = [:]
+  @ObservationIgnored private var activeAnchorID: UUID?
+  @ObservationIgnored private var renderedProgress: CGFloat = 1
+  @ObservationIgnored private var pending: Pending?
+  @ObservationIgnored private var animationID: UInt64 = 0
+  @ObservationIgnored private var settleTask: Task<Void, Never>?
+  @ObservationIgnored private weak var paperProbe: MapPaperOrigin.Probe?
+  @ObservationIgnored private weak var scrollPosition: MapScrollPosition?
+  @ObservationIgnored private var recentFoldAnchor: UUID?
+
+  func attach(probe: MapPaperOrigin.Probe, position: MapScrollPosition) {
+    paperProbe = probe
+    scrollPosition = position
+  }
+
+  func isSuppressingRecenter(for id: UUID?) -> Bool {
+    id != nil && recentFoldAnchor == id
+  }
+
+  func clearRecentFoldAnchor() { recentFoldAnchor = nil }
+
+  func recordRendered(_ value: CGFloat) { renderedProgress = value }
+
+  private func currentCameraShift() -> CGPoint {
+    guard !previousFrames.isEmpty, renderedProgress < 0.9999, cameraShift != .zero else { return .zero }
+    let remaining = 1 - max(0, min(1, renderedProgress))
+    return CGPoint(x: cameraShift.x * remaining, y: cameraShift.y * remaining)
+  }
+
+  private func currentEffectiveOrigin() -> CGPoint {
+    let base = scrollPosition?.origin ?? .zero
+    let scale = max(0.001, scrollPosition?.scale ?? 1)
+    let shift = currentCameraShift()
+    return CGPoint(x: base.x + shift.x * scale, y: base.y + shift.y * scale)
+  }
+
+  private static func framesChanged(_ lhs: [UUID: CGRect], _ rhs: [UUID: CGRect]) -> Bool {
+    guard lhs.count == rhs.count else { return true }
+    return lhs.contains { id, a in
+      guard let b = rhs[id] else { return true }
+      return abs(a.minX - b.minX) > 0.5 || abs(a.minY - b.minY) > 0.5 ||
+        abs(a.width - b.width) > 0.5 || abs(a.height - b.height) > 0.5
+    }
+  }
+
+  static func fallbackOrigin(
+    for id: UUID, from previous: [UUID: CGRect], to target: [UUID: CGRect], parents: [UUID: UUID]
+  ) -> CGPoint? {
+    var visited = Set<UUID>()
+    var current = parents[id]
+    while let parent = current, visited.insert(parent).inserted {
+      if let rect = previous[parent] { return rect.origin }
+      current = parents[parent]
+    }
+    return parents[id].flatMap { target[$0]?.origin }
+  }
+
+  private func displayFrames(resting: [UUID: CGRect], drag: FreeformDrag, extra: (UUID, CGSize)? = nil) -> [UUID: CGRect] {
+    let previous = previousFrames
+    let parents = activeFallbackParents
+    var result = (renderedProgress < 0.9999 && !previous.isEmpty)
+      ? MindMapFrameInterpolator.interpolate(from: previous, to: resting, progress: renderedProgress) {
+          Self.fallbackOrigin(for: $0, from: previous, to: resting, parents: parents)
+        }
+      : resting
+    if let (id, offset) = extra ?? drag.cardID.map({ ($0, drag.offset) }), let frame = result[id] {
+      result[id] = frame.offsetBy(dx: offset.width, dy: offset.height)
+    }
+    return result
+  }
+
+  func transition(for snapshot: MobileMapProjection, reduceMotion: Bool) -> ActiveTransition {
+    if let pending,
+       MotionTokens.shouldAnimateStructure(visibleCardCount: max(pending.sourceCount, snapshot.rows.count), reduceMotion: reduceMotion) {
+      let holdDrop = if case .freeformDrop = pending.kind { pending.sourceSnapshot === snapshot } else { false }
+      if holdDrop || (pending.matches(snapshot) && Self.framesChanged(pending.sourceFrames, snapshot.placement.tree.frames)) {
+        return ActiveTransition(
+          previousFrames: pending.sourceFrames,
+          progress: 0,
+          fallbackParents: [:],
+          cameraShift: pending.sourceCameraShift,
+          anchorID: pending.foldAnchorID
+        )
+      }
+    }
+    if !previousFrames.isEmpty, progress < 0.9999 || renderedProgress < 0.9999,
+       MotionTokens.shouldAnimateStructure(visibleCardCount: snapshot.rows.count, reduceMotion: reduceMotion) {
+      return ActiveTransition(
+        previousFrames: previousFrames,
+        progress: progress,
+        fallbackParents: activeFallbackParents,
+        cameraShift: cameraShift,
+        anchorID: activeAnchorID
+      )
+    }
+    return ActiveTransition(previousFrames: [:], progress: 1, fallbackParents: [:], cameraShift: .zero, anchorID: nil)
+  }
+
+  func expectFold(card: NoteCard, snapshot: MobileMapProjection, drag: FreeformDrag, reduceMotion: Bool) {
+    recentFoldAnchor = card.id
+    stage(.fold(card.id, wasFolded: card.isFolded), snapshot: snapshot, drag: drag, release: nil, reduceMotion: reduceMotion)
+  }
+
+  func expectDrop(cardID: UUID, snapshot: MobileMapProjection, drag: FreeformDrag, releaseOffset: CGSize? = nil, reduceMotion: Bool) {
+    clearRecentFoldAnchor()
+    let release: (UUID, CGSize)? = if let releaseOffset, abs(releaseOffset.width) > 0.5 || abs(releaseOffset.height) > 0.5 {
+      (cardID, releaseOffset)
+    } else { nil }
+    stage(release == nil ? .move(cardID) : .freeformDrop(cardID), snapshot: snapshot, drag: drag, release: release, reduceMotion: reduceMotion)
+  }
+
+  private func stage(_ kind: PendingKind, snapshot: MobileMapProjection, drag: FreeformDrag, release: (UUID, CGSize)?, reduceMotion: Bool) {
+    let isFold: Bool = if case .fold = kind { true } else { false }
+    // Always record folds so large maps and Reduce Motion still preserve the tapped parent's screen position.
+    if !isFold && !MotionTokens.shouldAnimateStructure(visibleCardCount: snapshot.rows.count, reduceMotion: reduceMotion) {
+      cancel()
+      return
+    }
+    settleTask?.cancel()
+    settleTask = nil
+    let resting = snapshot.placement.tree.frames
+    let source = displayFrames(resting: resting, drag: drag, extra: release)
+    pending = Pending(
+      kind: kind,
+      sourceFrames: source,
+      sourceCount: snapshot.rows.count,
+      sourceSnapshot: snapshot,
+      sourceOrigin: currentEffectiveOrigin(),
+      sourceScale: max(0.001, scrollPosition?.scale ?? 1),
+      sourceCameraShift: isFold ? currentCameraShift() : .zero
+    )
+    animationID &+= 1
+    let token = animationID
+    if release != nil {
+      // Settle back if the drop snapped to the card's existing slot (no new snapshot).
+      settleTask = Task { @MainActor [weak self] in
+        do { try await Task.sleep(for: .milliseconds(32)) } catch { return }
+        guard let self, self.animationID == token, let active = self.pending else { return }
+        self.begin(from: active.sourceFrames, to: resting, oldCount: active.sourceCount,
+                   newCount: active.sourceCount, parents: [:], anchorID: nil,
+                   initialShift: .zero, waitForContentResize: nil, reduceMotion: reduceMotion)
+      }
+    }
+  }
+
+  func consumePending(for snapshot: MobileMapProjection, reduceMotion: Bool) {
+    guard let active = pending else {
+      cancel()
+      return
+    }
+    if !active.matches(snapshot) {
+      // Keep a pending fold alive across an unrelated snapshot refresh as long as the card remains visible.
+      if let anchorID = active.foldAnchorID, snapshot.visible.contains(where: { $0.id == anchorID }) {
+        return
+      }
+      pending = nil
+      cancel()
+      return
+    }
+    // Suppress only the redundant focus callbacks from this fold's update.
+    // A later link or keyboard request must be able to target the same card.
+    if let id = active.foldAnchorID {
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.pending == nil, self.recentFoldAnchor == id else { return }
+        self.clearRecentFoldAnchor()
+      }
+    }
+    pending = nil
+    settleTask?.cancel()
+    settleTask = nil
+
+    let newFrames = snapshot.placement.tree.frames
+    let parents = Dictionary(uniqueKeysWithValues: snapshot.visible.compactMap { c in c.groupNoteId.map { (c.id, $0) } })
+    let shouldAnimate = MotionTokens.shouldAnimateStructure(
+      visibleCardCount: max(active.sourceCount, snapshot.rows.count),
+      reduceMotion: reduceMotion
+    ) && Self.framesChanged(active.sourceFrames, newFrames)
+
+    guard let anchorID = active.foldAnchorID,
+          let oldFrame = active.sourceFrames[anchorID],
+          let newFrame = newFrames[anchorID] else {
+      begin(from: active.sourceFrames, to: newFrames, oldCount: active.sourceCount,
+            newCount: snapshot.rows.count, parents: parents, anchorID: nil,
+            initialShift: .zero, waitForContentResize: nil, reduceMotion: reduceMotion)
+      return
+    }
+
+    let scale = active.sourceScale
+    let oldAnchor = MindMapBranchGeometry.foldCenter(oldFrame)
+    let newAnchor = MindMapBranchGeometry.foldCenter(newFrame)
+    let screenPoint = CGPoint(
+      x: active.sourceOrigin.x + oldAnchor.x * scale,
+      y: active.sourceOrigin.y + oldAnchor.y * scale
+    )
+    let newPaperPoint = CGPoint(x: newAnchor.x * scale, y: newAnchor.y * scale)
+    let newContentWidth = (snapshot.bounds.isNull ? 0 : snapshot.bounds.maxX) + 40
+    let newContentHeight = (snapshot.bounds.isNull ? 0 : snapshot.bounds.maxY) + 40
+
+    guard let probe = paperProbe,
+          let placement = probe.placeUnclamped(
+            newPaperPoint,
+            at: screenPoint,
+            expectedContent: CGSize(width: newContentWidth, height: newContentHeight),
+            scale: scale
+          ) else {
+      begin(from: active.sourceFrames, to: newFrames, oldCount: active.sourceCount,
+            newCount: snapshot.rows.count, parents: parents, anchorID: anchorID,
+            initialShift: .zero, waitForContentResize: nil, reduceMotion: reduceMotion)
+      return
+    }
+
+    scrollPosition?.origin = placement.appliedOrigin
+    let needsRetry = placement.needsContentResize
+    let retry: (() -> CGPoint?)? = needsRetry ? { [weak probe, weak position = scrollPosition] in
+      guard let probe,
+            let updated = probe.placeUnclamped(
+              newPaperPoint,
+              at: screenPoint,
+              expectedContent: CGSize(width: newContentWidth, height: newContentHeight),
+              scale: scale
+            ) else { return nil }
+      position?.origin = updated.appliedOrigin
+      return updated.appliedOrigin
+    } : nil
+
+    if !shouldAnimate {
+      cancel()
+      if let retry {
+        animationID &+= 1
+        let token = animationID
+        DispatchQueue.main.async { [weak self] in
+          guard let self, self.animationID == token else { return }
+          _ = retry()
+        }
+      }
+      return
+    }
+
+    let shift0 = CGPoint(
+      x: (active.sourceOrigin.x - placement.appliedOrigin.x) / scale,
+      y: (active.sourceOrigin.y - placement.appliedOrigin.y) / scale
+    )
+    begin(from: active.sourceFrames, to: newFrames, oldCount: active.sourceCount,
+          newCount: snapshot.rows.count, parents: parents, anchorID: anchorID,
+          initialShift: shift0, waitForContentResize: retry.map { fn in
+            {
+              guard let applied = fn() else { return nil }
+              return CGPoint(
+                x: (active.sourceOrigin.x - applied.x) / scale,
+                y: (active.sourceOrigin.y - applied.y) / scale
+              )
+            }
+          }, reduceMotion: reduceMotion)
+  }
+
+  func settleCancel(cardID: UUID, offset: CGSize, snapshot: MobileMapProjection, reduceMotion: Bool) {
+    let resting = snapshot.placement.tree.frames
+    guard abs(offset.width) > 0.5 || abs(offset.height) > 0.5,
+          MotionTokens.shouldAnimateStructure(visibleCardCount: snapshot.rows.count, reduceMotion: reduceMotion),
+          let frame = resting[cardID] else { return }
+    var release = resting
+    release[cardID] = frame.offsetBy(dx: offset.width, dy: offset.height)
+    begin(from: release, to: resting, oldCount: snapshot.rows.count, newCount: snapshot.rows.count,
+          parents: [:], anchorID: nil, initialShift: .zero, waitForContentResize: nil, reduceMotion: reduceMotion)
+  }
+
+  func interruptForDrag() {
+    clearRecentFoldAnchor()
+    guard pending != nil || !previousFrames.isEmpty || progress < 0.9999 || cameraShift != .zero else { return }
+    cancel()
+  }
+
+  func cancel() {
+    settleTask?.cancel()
+    settleTask = nil
+    pending = nil
+    animationID &+= 1
+    if !previousFrames.isEmpty { previousFrames = [:] }
+    if !activeFallbackParents.isEmpty { activeFallbackParents = [:] }
+    activeAnchorID = nil
+    if cameraShift != .zero { cameraShift = .zero }
+    if progress != 1 { progress = 1 }
+    renderedProgress = 1
+  }
+
+  private func begin(
+    from oldFrames: [UUID: CGRect], to newFrames: [UUID: CGRect],
+    oldCount: Int, newCount: Int, parents: [UUID: UUID],
+    anchorID: UUID?, initialShift: CGPoint,
+    waitForContentResize: (() -> CGPoint?)?,
+    reduceMotion: Bool
+  ) {
+    settleTask?.cancel()
+    settleTask = nil
+    pending = nil
+    guard !oldFrames.isEmpty, Self.framesChanged(oldFrames, newFrames),
+          MotionTokens.shouldAnimateStructure(visibleCardCount: max(oldCount, newCount), reduceMotion: reduceMotion) else {
+      cancel()
+      return
+    }
+    previousFrames = oldFrames
+    activeFallbackParents = parents
+    activeAnchorID = anchorID
+    cameraShift = initialShift
+    progress = 0
+    renderedProgress = 0
+    animationID &+= 1
+    let token = animationID
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.animationID == token else { return }
+      if let waitForContentResize, let updatedShift = waitForContentResize() {
+        self.cameraShift = updatedShift
+      }
+      withAnimation(MotionTokens.structure, completionCriteria: .removed) {
+        self.progress = 1
+      } completion: {
+        guard self.animationID == token else { return }
+        self.previousFrames = [:]
+        self.activeFallbackParents = [:]
+        self.activeAnchorID = nil
+        self.cameraShift = .zero
+      }
+    }
+  }
+}
+
 // Only the active card and its connectors observe translation during a drag.
 @Observable private final class FreeformDrag {
   var cardID: UUID?
@@ -1314,6 +1770,9 @@ private struct MapConnectors: View {
   let nodes: [MindMapBranchGeometry.Node]
   let links: [CardLink]
   let frames: [UUID: CGRect]
+  var animatedFrames: [UUID: CGRect]? = nil
+  var previousFrames: [UUID: CGRect]? = nil
+  var appearingOpacity: CGFloat = 1
   let drag: FreeformDrag
   let scale: CGFloat
   @State private var branches: [MindMapBranchGeometry] = []
@@ -1333,7 +1792,9 @@ private struct MapConnectors: View {
   var body: some View {
     let moving = drag.cardID
     ZStack {
-      if let moving {
+      if let animatedFrames {
+        layer(branches, links, animatedFrames: animatedFrames, previousFrames: previousFrames, appearingOpacity: appearingOpacity)
+      } else if let moving {
         // Keep the resting connectors in their own drawing layer. Only
         // edges incident on this card redraw as the finger moves.
         layer(branches.filter { $0.sourceID != moving && $0.targetID != moving },
@@ -1363,9 +1824,13 @@ private struct MapConnectors: View {
     }
   }
 
-  private func layer(_ branches: [MindMapBranchGeometry], _ links: [CardLink], drag: FreeformDrag? = nil) -> some View {
-    MapConnectorLayer(branches: branches, links: links, peers: self.links, frames: frames, drag: drag,
-                      restingPaths: restingPaths, bleed: bleed, scale: scale, searching: searching, matches: matches)
+  private func layer(_ branches: [MindMapBranchGeometry], _ links: [CardLink],
+                     drag: FreeformDrag? = nil, animatedFrames: [UUID: CGRect]? = nil,
+                     previousFrames: [UUID: CGRect]? = nil, appearingOpacity: CGFloat = 1) -> some View {
+    MapConnectorLayer(branches: branches, links: links, peers: self.links, frames: frames,
+                      animatedFrames: animatedFrames, previousFrames: previousFrames, appearingOpacity: appearingOpacity,
+                      drag: drag, restingPaths: restingPaths, bleed: bleed, scale: scale,
+                      searching: searching, matches: matches)
   }
 }
 
@@ -1374,6 +1839,9 @@ private struct MapConnectorLayer: View {
   let links: [CardLink]
   let peers: [CardLink]
   let frames: [UUID: CGRect]
+  let animatedFrames: [UUID: CGRect]?
+  let previousFrames: [UUID: CGRect]?
+  let appearingOpacity: CGFloat
   let drag: FreeformDrag?
   let restingPaths: [UUID: ReferenceLinkGeometry.Geometry]
   let bleed: CGFloat
@@ -1382,23 +1850,45 @@ private struct MapConnectorLayer: View {
   let matches: Set<UUID>
 
   var body: some View {
+    let animating = animatedFrames != nil
     let moving = drag?.cardID
     let offset = drag?.offset ?? .zero
     func frame(_ id: UUID) -> CGRect? {
+      if let animatedFrames { return animatedFrames[id] }
       guard let card = frames[id] else { return nil }
       return id == moving ? card.offsetBy(dx: offset.width, dy: offset.height) : card
     }
     return Canvas { context, _ in
       context.translateBy(x: bleed, y: bleed)
       for branch in branches {
-        let path = moving == nil ? branch : branch.moving(frameFor: frame)
+        if animating {
+          guard frame(branch.sourceID) != nil,
+                branch.targetID.map({ frame($0) != nil }) ?? true else { continue }
+        }
+        let path = (moving == nil && !animating) ? branch : branch.moving(frameFor: frame)
         let dimmed = searching && branch.targetID.map { !matches.contains($0) && !matches.contains(branch.sourceID) } == true
-        path.draw(in: context, scale: scale, dimmed: dimmed)
+        if animating, let targetID = branch.targetID, let previousFrames, previousFrames[targetID] == nil {
+          var faded = context
+          faded.opacity = appearingOpacity
+          path.draw(in: faded, scale: scale, dimmed: dimmed)
+        } else {
+          path.draw(in: context, scale: scale, dimmed: dimmed)
+        }
       }
       for link in links {
-        let geometry = moving == nil ? restingPaths[link.id]
+        if animating {
+          guard frame(link.sourceCardId) != nil, frame(link.targetCardId) != nil else { continue }
+        }
+        let geometry = (moving == nil && !animating) ? restingPaths[link.id]
           : ReferenceLinkGeometry.make(link: link, links: peers, frameFor: frame)
-        geometry?.draw(in: context, scale: scale)
+        if animating, let previousFrames,
+           previousFrames[link.sourceCardId] == nil || previousFrames[link.targetCardId] == nil {
+          var faded = context
+          faded.opacity = appearingOpacity
+          geometry?.draw(in: faded, scale: scale)
+        } else {
+          geometry?.draw(in: context, scale: scale)
+        }
       }
     }.padding(-bleed)
   }
@@ -1409,7 +1899,9 @@ private struct MovableCard: ViewModifier {
   let scale: CGFloat
   let drag: FreeformDrag
   let select: () -> Void
-  let move: (CGSize) -> Void
+  let onStart: () -> Void
+  let onDrop: (CGSize, CGSize) -> Void
+  let onCancel: (CGSize) -> Void
   @GestureState private var dragging = false
 
   func body(content: Content) -> some View {
@@ -1430,6 +1922,7 @@ private struct MovableCard: ViewModifier {
       .highPriorityGesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
         .updating($dragging) { _, state, _ in state = true }
         .onChanged { value in
+          onStart()
           if drag.cardID != card.id {
             select()
             drag.cardID = card.id
@@ -1437,22 +1930,26 @@ private struct MovableCard: ViewModifier {
           drag.offset = CGSize(width: value.translation.width / scale, height: value.translation.height / scale)
         }
         .onEnded { value in
-          move(value.translation)
-          clearDrag()
+          let delta = CGSize(width: value.translation.width / scale, height: value.translation.height / scale)
+          clearDrag(cancelled: false)
+          onDrop(value.translation, delta)
         })
-      .onChange(of: dragging) { _, active in if !active { clearDrag() } }
-      .onDisappear { clearDrag() }
+      .onChange(of: dragging) { _, active in if !active { clearDrag(cancelled: true) } }
+      .onDisappear { clearDrag(cancelled: false) }
   }
 
   private func nudge(x: CGFloat, y: CGFloat) {
     select()
-    move(CGSize(width: x * scale, height: y * scale))
+    let translation = CGSize(width: x * scale, height: y * scale)
+    onDrop(translation, .zero)
   }
 
-  private func clearDrag() {
+  private func clearDrag(cancelled: Bool) {
     if drag.cardID == card.id {
+      let delta = drag.offset
       drag.cardID = nil
       drag.offset = .zero
+      if cancelled { onCancel(delta) }
     }
   }
 }
@@ -1985,6 +2482,37 @@ struct MapPaperOrigin: UIViewRepresentable {
       let location = view.convert(point, to: scroll)
       scroll.setContentOffset(CGPoint(x: location.x - min(max(0, touch.x), scroll.bounds.width),
                                       y: location.y - min(max(0, touch.y), scroll.bounds.height)), animated: false)
+    }
+
+    @MainActor func placeUnclamped(
+      _ point: CGPoint,
+      at screenPoint: CGPoint,
+      expectedContent: CGSize,
+      scale: CGFloat
+    ) -> (appliedOrigin: CGPoint, needsContentResize: Bool)? {
+      guard let view, let scroll = view.enclosingScroll else { return nil }
+      scroll.window?.layoutIfNeeded()
+      let location = view.convert(point, to: scroll)
+      let raw = CGPoint(x: location.x - screenPoint.x, y: location.y - screenPoint.y)
+      let minX = -scroll.adjustedContentInset.left
+      let minY = -scroll.adjustedContentInset.top
+      let maxX = max(minX, scroll.contentSize.width - scroll.bounds.width + scroll.adjustedContentInset.right)
+      let maxY = max(minY, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+      let clamped = CGPoint(x: min(maxX, max(minX, raw.x)), y: min(maxY, max(minY, raw.y)))
+      scroll.setContentOffset(clamped, animated: false)
+      let paperZero = view.convert(CGPoint.zero, to: scroll)
+      let appliedOrigin = CGPoint(
+        x: paperZero.x - scroll.contentOffset.x,
+        y: paperZero.y - scroll.contentOffset.y
+      )
+      let viewport = scroll.bounds.size
+      let expectedScrollSize = CGSize(
+        width: max(expectedContent.width * scale, viewport.width) + viewport.width,
+        height: max(expectedContent.height * scale, viewport.height) + viewport.height
+      )
+      let needsResize = scroll.contentSize.width + 1 < expectedScrollSize.width ||
+        scroll.contentSize.height + 1 < expectedScrollSize.height
+      return (appliedOrigin, needsResize)
     }
   }
 
@@ -2762,18 +3290,20 @@ private struct MapActionOverlay: View {
   }
 
   var body: some View {
-    if !menuOpen, let target = current, let card = cards.first(where: { $0.id == target.id }) {
-      ZStack(alignment: .topLeading) {
-        if target.projectedDock {
-          ProjectedCardDock(modeFrame: modeFrame, target: target, color: card.colorIndex, geometry: geometry,
-                            position: position) { action(target.id, $0) }
-        }
-        if target.showToolbar, !MindMapLayers.isAnchor(card) {
-          FloatingCardActions(target: target, color: card.colorIndex, geometry: geometry,
+    TransientOverlay(presented: !menuOpen && current != nil) {
+      if let target = current, let card = cards.first(where: { $0.id == target.id }) {
+        ZStack(alignment: .topLeading) {
+          if target.projectedDock {
+            ProjectedCardDock(modeFrame: modeFrame, target: target, color: card.colorIndex, geometry: geometry,
                               position: position) { action(target.id, $0) }
+          }
+          if target.showToolbar, !MindMapLayers.isAnchor(card) {
+            FloatingCardActions(target: target, color: card.colorIndex, geometry: geometry,
+                                position: position) { action(target.id, $0) }
+          }
         }
+        .id(target.id)
       }
-      .id(target.id)
     }
   }
 }
@@ -2918,6 +3448,7 @@ private struct ZoomCanvas<Content: View>: View {
   let history: MapHistory
   let browsing: Bool
   let projection: MobileMapProjection
+  let motion: MapFrameMotion
   let controlMetrics: MapControlMetrics
   let actionRowID: UUID?
   let projectedRowID: UUID?
@@ -2976,6 +3507,7 @@ private struct ZoomCanvas<Content: View>: View {
   @State private var viewportSize = CGSize.zero
   @State private var titleViewportHeight: CGFloat?
   @State private var fitRequest = 0
+  @State private var animateNextFit = false
   @State private var fitCenter = CGPoint.zero
   @State private var zoomCenter: CGPoint?
   @State private var paperProbe = MapPaperOrigin.Probe()
@@ -3087,8 +3619,11 @@ private struct ZoomCanvas<Content: View>: View {
               MapViewportLocation(origin: $0.frame(in: .named(scrollSpace)).origin, scale: scale, inset: layoutInset)
             } action: { location in
               position.origin = location.paperOrigin(inset: layoutInset)
-              if foldedReturn != nil, let scroll = paperProbe.view?.enclosingScroll,
-                 scroll.isDragging || scroll.isDecelerating { foldedReturn = nil }
+              if let scroll = paperProbe.view?.enclosingScroll,
+                 scroll.isDragging || scroll.isDecelerating {
+                foldedReturn = nil
+                motion.cancel()
+              }
               if viewportReady, resizeTarget == nil, !frames.isEmpty { memory?.record(location) }
             }
             .frame(minWidth: viewportSize.width, minHeight: viewportSize.height, alignment: .topLeading)
@@ -3153,7 +3688,12 @@ private struct ZoomCanvas<Content: View>: View {
               state?.factor = value.magnification
             }.onEnded { zoom = min(3, max(minimumZoom, zoom * $0.magnification)) })
           .onChange(of: pinch) { old, new in
-            if old == nil, new != nil { openingFit = nil }
+            if old == nil, new != nil {
+              openingFit = nil
+              zoomCenter = nil
+              wheelAnchor = nil
+              motion.cancel()
+            }
             // Also restore the anchor if the system cancels the gesture.
             if let gesture = new ?? old {
               proxy.scrollTo("Map origin", anchor: geometry.anchor(center: gesture.point, at: gesture.location))
@@ -3188,12 +3728,15 @@ private struct ZoomCanvas<Content: View>: View {
             if position.fitRequested && viewportSize.width > 0 { fitMap(.navigation) }
           }
           .onChange(of: fitRequest) {
+            let shouldAnimate = animateNextFit
+            animateNextFit = false
             guard !bounds.isNull else { return }
-            MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion || !viewportReady) {
+            MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion || !shouldAnimate) {
               proxy.scrollTo("Map origin", anchor: geometry.anchor(center: fitCenter))
             }
           }
           .onChange(of: scale) { _, _ in
+            guard pinch == nil else { return }
             if let wheelAnchor {
               paperProbe.place(CGPoint(x: wheelAnchor.canvas.x * scale, y: wheelAnchor.canvas.y * scale),
                                at: wheelAnchor.pointer)
@@ -3215,13 +3758,15 @@ private struct ZoomCanvas<Content: View>: View {
             // Explicit navigation is handled by focusRequest, including a
             // second tap on the same highlight. Avoid a second center pass.
             guard selection != nil, id != position.requestedCard,
-                  id != search.current, id != position.pendingTitleTap else { return }
+                  id != search.current, id != position.pendingTitleTap,
+                  !motion.isSuppressingRecenter(for: id) else { return }
             // Recentring can mount a column of rich cards. Submit controls
             // and the linked passage before asking SwiftUI to do that work.
             let origin = position.origin
+            let expectedScale = scale
             pendingFocus = Task { @MainActor in
               do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
-              guard position.origin == origin, position.titleCard == nil,
+              guard position.origin == origin, position.scale == expectedScale, position.titleCard == nil,
                     paperProbe.view?.enclosingScroll?.isDragging != true else { return }
               revealFocus(id, proxy, geometry)
             }
@@ -3267,6 +3812,11 @@ private struct ZoomCanvas<Content: View>: View {
             }
             // Inline docks can change tree geometry and still need recentering.
             let target = position.requestedCard ?? focus
+            if motion.isSuppressingRecenter(for: target) {
+              position.centeredCard = nil
+              if viewportReady, resizeTarget == nil { position.requestedCard = nil }
+              return
+            }
             if target == nil || position.centeredCard != target || projectedRowID != target {
               center(target, proxy, geometry)
             }
@@ -3313,7 +3863,7 @@ private struct ZoomCanvas<Content: View>: View {
               center(target, proxy, geometry)
               position.requestedCard = nil
             } else if position.fitRequested {
-              fitMap(.navigation)
+              fitMap(.navigation, animated: resizeTarget == nil)
             } else if let match = search.current, frames[match] != nil {
               // A change of scope can resize the search bar as it unfolds a
               // match. Restoring the old origin would undo the search jump.
@@ -3474,6 +4024,9 @@ private struct ZoomCanvas<Content: View>: View {
       MapKeyRoute(focus: keyboard, enabled: acceptsKeyboardCommands,
                   keys: MapKey.cardKeys + (focused ? [.leaveBranch] : []), action: keyAction)
     }
+    .onAppear {
+      motion.attach(probe: paperProbe, position: position)
+    }
     .onChange(of: scale, initial: true) { _, value in position.scale = value }
   }
 
@@ -3490,6 +4043,8 @@ private struct ZoomCanvas<Content: View>: View {
                           state: UIGestureRecognizer.State) {
     if wheelFactor == nil {
       openingFit = nil
+      zoomCenter = nil
+      motion.cancel()
       wheelAnchor = WheelAnchor(canvas: CGPoint(x: paper.x / zoom, y: paper.y / zoom), pointer: pointer)
     }
     let current = zoom * (wheelFactor ?? 1)
@@ -3513,6 +4068,8 @@ private struct ZoomCanvas<Content: View>: View {
 
   private func center(_ id: UUID?, _ proxy: ScrollViewProxy, _ geometry: MapScrollGeometry) {
     guard let id, var rect = frames[id] else { return }
+    motion.cancel()
+    motion.clearRecentFoldAnchor()
     if editingTitleID == id {
       let layer = !position.hidesCardControls(in: search) && !search.hidesLayer
       let focus = geometry.inlineTitleFocus(in: rect, reservingLayer: layer)
@@ -3551,7 +4108,9 @@ private struct ZoomCanvas<Content: View>: View {
     }
   }
 
-  private func fitMap(_ purpose: MobileMapFit.Purpose) {
+  private func fitMap(_ purpose: MobileMapFit.Purpose, animated: Bool = true) {
+    motion.cancel()
+    motion.clearRecentFoldAnchor()
     let corners = cornerLayout
     let viewport = CGRect(origin: viewportOrigin, size: viewportSize)
     let grip = viewport.intersection(gripFrame).offsetBy(dx: -viewport.minX, dy: -viewport.minY)
@@ -3559,8 +4118,13 @@ private struct ZoomCanvas<Content: View>: View {
                            corners: showsCanvasControls(lift: corners.lift) ? corners : nil, grip: grip)
     position.fitRequested = false
     zoomCenter = nil
+    wheelAnchor = nil
     openingFit = purpose == .opening ? fit : nil
-    zoom = fit.scale
+    let shouldAnimate = animated && purpose != .opening && viewportReady
+    animateNextFit = shouldAnimate
+    MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion || !shouldAnimate) {
+      zoom = fit.scale
+    }
     fitCenter = fit.center
     fitRequest += 1
   }
@@ -3573,8 +4137,11 @@ private struct ZoomCanvas<Content: View>: View {
       // A registered keyboard shortcut can outlive the render that supplied its action.
       let current = MapScrollGeometry(content: geometry.content, viewport: viewportSize, scale: zoom)
       let visible = current.visible(origin: position.origin)
+      wheelAnchor = nil
       zoomCenter = CGPoint(x: visible.midX, y: visible.midY)
-      zoom = next
+      MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion || !viewportReady) {
+        zoom = next
+      }
     }
     return MapZoomControls(scale: geometry.scale, metrics: controlMetrics, shortcuts: acceptsKeyboardCommands,
                            zoomOut: { change(zoom / 1.2) }, reset: { change(1) },

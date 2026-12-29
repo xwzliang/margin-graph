@@ -188,7 +188,7 @@ private struct MapScrollbar: View {
         fadeTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             guard !Task.isCancelled else { return }
-            MotionTokens.withMotion(.easeOut(duration: 0.35), reduceMotion: reduceMotion) { recentlyScrolled = false }
+            MotionTokens.withMotion(MotionTokens.popoverExit, reduceMotion: reduceMotion) { recentlyScrolled = false }
         }
     }
 
