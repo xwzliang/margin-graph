@@ -177,6 +177,7 @@ struct HighlightResize {
     }
   }
   private(set) var target: Target?
+  var hasPreview: Bool { preview.path != nil }
   weak var selectionBar: PDFSelectionBar?
   var save: ((HighlightResize) -> Void)?
   private final class Knob: UIView {
@@ -208,6 +209,7 @@ struct HighlightResize {
     footerMasks.actions = ["path": NSNull()]
     footerMasks.fillColor = MarginNoteTheme.documentPaperUIColor.cgColor
     layer.addSublayer(footerMasks)
+    preview.actions = ["path": NSNull()]
     preview.fillColor = UIColor(MarginNoteTheme.pdfDraftColor).cgColor
     layer.addSublayer(preview)
     targetBrackets.actions = ["path": NSNull()]
@@ -374,6 +376,11 @@ struct HighlightResize {
       offset = CGPoint(x: initialFinger.x - base.x, y: initialFinger.y - base.y)
       verticalDotGrabOffset = initialFinger.y - dotCenter.y
       moving = knob
+      if case .draft(let lines) = target {
+        // Take over the draft highlight before clearing PDFSelectionBar's tint
+        // so overlapping translucent layers never darken the selection.
+        setPreviewPath(for: lines, in: doc)
+      }
       selectionBar?.setAdjustingSelection(true)
       let link = CADisplayLink(target: self, selector: #selector(tick))
       link.preferredFramesPerSecond = 30
@@ -385,13 +392,17 @@ struct HighlightResize {
     case .ended:
       guard moving === knob else { return }
       let result = selection(at: finger, snap: true)
-      finish()
-      guard let result else { return }
-      switch target {
-      case .draft:
+      if case .draft = target, let result {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        finish()
         selectionBar?.setDragSelection(result)
-      case .saved(let passage):
-        if let edit = passage.edit(selection: result, in: doc) { save?(edit) }
+        CATransaction.commit()
+        return
+      }
+      finish()
+      if case .saved(let passage) = target, let result, let edit = passage.edit(selection: result, in: doc) {
+        save?(edit)
       }
     case .cancelled, .failed: finish()
     default: break
@@ -413,6 +424,19 @@ struct HighlightResize {
       }
     }
     updatePreview()
+  }
+
+  private func setPreviewPath(for lines: [HighlightRect], in doc: PDFDocument) {
+    let path = CGMutablePath()
+    let visible = Set(pdf.visiblePages)
+    for line in lines {
+      guard let page = doc.page(at: line.page), visible.contains(page) else { continue }
+      path.addRect(convert(pdf.convert(line.bounds, from: page), from: pdf))
+    }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    preview.path = path
+    CATransaction.commit()
   }
 
   private func updatePreview() {

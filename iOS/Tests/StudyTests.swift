@@ -1077,6 +1077,30 @@ final class StudyTests: XCTestCase {
     XCTAssertEqual(second.handles.target, .saved(saved))
   }
 
+  @MainActor func testDraftSelectionTintHidesWhileAdjustingHandle() throws {
+    let pages = Pages()
+    let view = pages.view
+    let pdf = try XCTUnwrap(PDFDocument(url: samplePDF()))
+    view.document = pdf
+    let host = ReaderPDFHost(view)
+    host.frame = CGRect(x: 0, y: 0, width: 420, height: 600)
+    host.layoutIfNeeded()
+    host.selectionBar.configure(hasSelectedCard: false, covers: nil, perform: { _ in })
+    let title = try XCTUnwrap(pdf.findString("Field notes", withOptions: []).first)
+    host.selectionBar.setDragSelection(title)
+    XCTAssertTrue(host.selectionBar.hasTint)
+    XCTAssertFalse(host.handles.hasPreview)
+    host.selectionBar.setAdjustingSelection(true)
+    XCTAssertFalse(host.selectionBar.hasTint)
+    // Auto-scroll layout passes during a handle drag must not resurrect the old tint.
+    host.selectionBar.setNeedsLayout()
+    host.selectionBar.layoutIfNeeded()
+    XCTAssertFalse(host.selectionBar.hasTint)
+    host.selectionBar.setAdjustingSelection(false)
+    host.selectionBar.layoutIfNeeded()
+    XCTAssertTrue(host.selectionBar.hasTint)
+  }
+
   @MainActor func testLiveScrollUpdatesPageImmediatelyAndKeepsScrollIndicatorFloating() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)

@@ -331,6 +331,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
     endpoints.strokeColor = blue.cgColor
     endpoints.lineWidth = 2
     endpoints.fillColor = blue.cgColor
+    tint.actions = ["path": NSNull()]
     layer.addSublayer(tint)
     layer.addSublayer(endpoints)
     // Keep the Mac pill and its shadow independent of the scroll view's
@@ -421,6 +422,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   }
 
   var isVisible: Bool { !isHidden }
+  var hasTint: Bool { tint.path != nil }
   var isSuppressedForTesting: Bool { suppressToolbarForCurrentTouch }
 
   func suppressCurrentTouch() {
@@ -458,6 +460,13 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       isAdjustingSelection = true
       strip.isHidden = true
       pill.isHidden = true
+      if !(showingSaved && saved?.emphasis != nil) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        tint.path = nil
+        endpoints.path = nil
+        CATransaction.commit()
+      }
       reportToolbarFrame(nil)
     } else {
       isAdjustingSelection = false
@@ -1086,6 +1095,11 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
+    if handleAdjusting && edit == nil {
+      tint.path = nil
+      endpoints.path = nil
+      return
+    }
     let lines = edit?.phraseLines ?? (!draggedLines.isEmpty ? draggedLines : (nativeSession?.previewLines ?? []))
     guard !lines.isEmpty, let document = pdf.document else {
       tint.path = nil
