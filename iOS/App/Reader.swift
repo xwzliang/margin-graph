@@ -768,6 +768,28 @@ struct PDFNoteHit {
   var pendingReadingOffset: PDFDestination?
   fileprivate var didRestorePage: ((Int) -> Void)?
   fileprivate var onScrollOffsetChange: (() -> Void)?
+  fileprivate var onPerformDestination: ((PDFDestination) -> Bool)? {
+    didSet {
+      guard onPerformDestination != nil else {
+        annotationWillHit = nil
+        pendingLinkDestination = nil
+        return
+      }
+      if annotationWillHit == nil {
+        annotationWillHit = NotificationCenter.default
+          .publisher(for: .PDFViewAnnotationWillHit, object: self)
+          .sink { [weak self] notification in
+            MainActor.assumeIsolated {
+              self?.recordPendingLinkAnnotation(notification)
+            }
+          }
+      }
+    }
+  }
+  private var annotationWillHit: AnyCancellable?
+  private var pendingLinkDestination: PDFDestination?
+  private var pendingLinkToken = 0
+  private var isPerformingDestination = false
   private weak var observedScroll: UIScrollView?
   private var scrollOffsetObservation: NSKeyValueObservation?
   private let pageSeparatorLayer: CAShapeLayer = {
@@ -1177,6 +1199,62 @@ struct PDFNoteHit {
     dismiss(in: self)
   }
 
+  private func recordPendingLinkAnnotation(_ notification: Notification) {
+    pendingLinkDestination = nil
+    guard let annotation = notification.userInfo?["PDFAnnotationHit"] as? PDFAnnotation,
+          annotation.type == "Link",
+          annotation.action == nil,
+          let destination = annotation.destination else { return }
+    pendingLinkDestination = destination
+    pendingLinkToken &+= 1
+    let token = pendingLinkToken
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.pendingLinkToken == token else { return }
+      self.pendingLinkDestination = nil
+    }
+  }
+
+  fileprivate func goDirectly(to destination: PDFDestination) {
+    let wasPerforming = isPerformingDestination
+    isPerformingDestination = true
+    defer { isPerformingDestination = wasPerforming }
+    super.go(to: destination)
+  }
+
+  override func go(to destination: PDFDestination) {
+    if !isPerformingDestination, !isRestoringPosition,
+       let pending = pendingLinkDestination,
+       let page = pending.page, page === destination.page,
+       let onPerformDestination {
+      pendingLinkDestination = nil
+      _ = onPerformDestination(destination)
+      return
+    }
+    super.go(to: destination)
+  }
+
+  override func perform(_ action: PDFAction) {
+    pendingLinkDestination = nil
+    guard let goTo = action as? PDFActionGoTo,
+          !isPerformingDestination,
+          let onPerformDestination else {
+      super.perform(action)
+      return
+    }
+    _ = onPerformDestination(goTo.destination)
+  }
+
+  func isLinkAnnotation(at point: CGPoint) -> Bool {
+    guard let page = page(for: point, nearest: false) else { return false }
+    let pagePoint = convert(point, to: page)
+    return page.annotations.contains { annotation in
+      annotation.shouldDisplay
+        && annotation.type == "Link"
+        && (annotation.action != nil || annotation.destination != nil)
+        && annotation.bounds.contains(pagePoint)
+    }
+  }
+
   override func copy(_ sender: Any?) {
     if let selection = readableSelection(currentSelection) {
       let text = PDFHighlightResolver.normalizeExcerptParagraphs(selection)
@@ -1401,6 +1479,9 @@ extension PDFView {
       guard let self, !self.view.isSmoothScrolling else { return }
       self.syncVisiblePage()
     }
+    view.onPerformDestination = { [weak self] destination in
+      self?.goToValidatedDestination(destination) ?? false
+    }
     view.autoScales = true
     view.displayMode = .singlePageContinuous
     view.displayDirection = .vertical
@@ -1502,15 +1583,25 @@ extension PDFView {
     recordJump(from: origin)
   }
 
-  func go(to destination: PDFDestination) {
-    guard let pdf = view.document, let target = destination.page, target.document === pdf else { return }
+  @discardableResult
+  private func goToValidatedDestination(_ destination: PDFDestination) -> Bool {
+    guard let pdf = view.document, let target = destination.page, target.document === pdf else { return false }
     let index = pdf.index(for: target)
-    guard (0..<pdf.pageCount).contains(index) else { return }
+    guard index != NSNotFound, (0..<pdf.pageCount).contains(index) else { return false }
+    if view.isSmoothScrolling {
+      view.cancelSmoothScroll()
+      syncVisiblePage()
+    }
     let origin = historyPosition
     view.beginNavigation()
-    view.go(to: destination)
+    view.goDirectly(to: destination)
     page = index
     recordJump(from: origin)
+    return true
+  }
+
+  func go(to destination: PDFDestination) {
+    goToValidatedDestination(destination)
   }
 
   func stepHistory(forward: Bool, open: (PDFPageVisit) -> Bool = { _ in false }) {
@@ -4687,7 +4778,8 @@ struct Reader: View {
           mapActions.toolbarID = nil
           selected = nil
           passageID = nil
-        } else if !hadTextSelection && documentOnly && !capturingImage && !search {
+        } else if !hadTextSelection && documentOnly && !capturingImage && !search
+                    && !pages.view.isLinkAnnotation(at: point) {
           readerControlsRevealed.toggle()
         }
       }

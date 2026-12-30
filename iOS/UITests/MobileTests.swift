@@ -13049,14 +13049,19 @@ extension MobileTests {
 }
 
 extension MobileTests {
-  func testPDFHistoryRestoresBothScrolledPassages() {
+  private func assertPDFHistoryRestoresBothScrolledPassages(
+    extraArguments: [String] = [],
+    capturePrefix: String = "History",
+    scrollOriginFromPane: Bool = false,
+    navigateToPageTwo: (_ app: XCUIApplication, _ pane: XCUIElement, _ first: XCUIElement) -> Void
+  ) {
     continueAfterFailure = false
     let device = XCUIDevice.shared
     let prior = device.orientation
     defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
     device.orientation = .landscapeLeft
     let app = XCUIApplication()
-    app.launchArguments = ["-isolatedStudyTest", "-documentRight", "YES", "-notebookWidthFraction", "0.5"]
+    app.launchArguments = ["-isolatedStudyTest", "-documentRight", "YES", "-notebookWidthFraction", "0.5"] + extraArguments
     app.launch()
     app.buttons["book-Field notes"].tap()
     func capture(_ name: String) {
@@ -13065,27 +13070,41 @@ extension MobileTests {
       shot.lifetime = .keepAlways
       add(shot)
     }
-    func scroll(_ heading: XCUIElement, by delta: CGFloat) -> CGFloat {
+    func scroll(_ heading: XCUIElement, by delta: CGFloat, from dragSource: XCUIElement? = nil) -> CGFloat {
       XCTAssertTrue(heading.waitForExistence(timeout: 5))
       let y = heading.frame.midY
-      let start = heading.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+      let source = dragSource ?? heading
+      let offset = dragSource == nil ? CGVector(dx: 0.5, dy: 0.5) : CGVector(dx: 0.5, dy: 0.55)
+      let start = source.coordinate(withNormalizedOffset: offset)
       start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: delta)),
                   withVelocity: .slow, thenHoldForDuration: 0.4)
       let moved = heading.frame.midY
       XCTAssertGreaterThan(abs(moved - y), 15)
       return moved
     }
-    let first = app.otherElements["Field notes"].firstMatch
-    let second = app.otherElements["Active recall"].firstMatch
-    XCTAssertTrue(pdfTab(at: "1 / 2", in: app).waitForExistence(timeout: 6))
-    let origin = scroll(first, by: -40)
-    capture("History origin")
-    notebookDocumentAction("Next page", in: app)
-    XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 6))
-    let destination = scroll(second, by: 40)
-    capture("History destination")
     let pane = app.otherElements["document.pane"].firstMatch
     XCTAssertTrue(pane.waitForExistence(timeout: 6))
+    XCTAssertTrue(pdfTab(at: "1 / 2", in: app).waitForExistence(timeout: 6))
+    let firstHeading = app.otherElements["Field notes"].firstMatch
+    let firstLink = pane.links.firstMatch
+    let first: XCUIElement
+    if scrollOriginFromPane {
+      // PDFKit may expose an internal link over the heading instead of the text element itself.
+      let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        firstHeading.exists || firstLink.exists
+      }, object: pane)
+      XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed, app.debugDescription)
+      first = firstHeading.exists ? firstHeading : firstLink
+    } else {
+      first = firstHeading
+    }
+    let second = app.otherElements["Active recall"].firstMatch
+    let origin = scroll(first, by: -40, from: scrollOriginFromPane ? pane : nil)
+    capture("\(capturePrefix) origin")
+    navigateToPageTwo(app, pane, first)
+    XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 6))
+    let destination = scroll(second, by: 40)
+    capture("\(capturePrefix) destination")
     for (action, number, heading, y) in [("Back", "1 / 2", first, origin), ("Forward", "2 / 2", second, destination)] {
       let label = action + " in page history"
       // PageNavigator also registers a hidden 0x0 keyboard-shortcut button with the same label.
@@ -13111,8 +13130,33 @@ extension MobileTests {
       XCTAssertTrue(pdfTab(at: number, in: app).waitForExistence(timeout: 5))
       let position = NSPredicate { _, _ in heading.exists && abs(heading.frame.midY - y) <= 4 }
       let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: position, object: app)], timeout: 4)
-      capture("History " + action)
+      capture("\(capturePrefix) \(action)")
       XCTAssertEqual(result, .completed, "\(action) moved the heading from \(y) to \(heading.frame.midY)")
+    }
+  }
+
+  func testPDFHistoryRestoresBothScrolledPassages() {
+    assertPDFHistoryRestoresBothScrolledPassages { app, _, _ in
+      notebookDocumentAction("Next page", in: app)
+    }
+  }
+
+  func testPDFReferenceLinkRestoresBothPassages() {
+    assertPDFHistoryRestoresBothScrolledPassages(
+      extraArguments: ["-samplePDFLink"],
+      capturePrefix: "Reference link",
+      scrollOriginFromPane: true
+    ) { app, pane, first in
+      let link = pane.links.allElementsBoundByIndex.first {
+        !$0.frame.isEmpty && pane.frame.intersects($0.frame)
+          && (!first.exists || $0.frame.intersects(first.frame))
+      }
+      let target = link ?? first
+      XCTAssertTrue(target.exists && !target.frame.isEmpty, app.debugDescription)
+      let tapPoint = CGPoint(x: target.frame.midX, y: target.frame.midY)
+      XCTAssertTrue(app.frame.contains(tapPoint) && pane.frame.contains(tapPoint),
+                    "Reference link tap \(tapPoint) must stay inside app \(app.frame) and document.pane \(pane.frame)")
+      target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
   }
 

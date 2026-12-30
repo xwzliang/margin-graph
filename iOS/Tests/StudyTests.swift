@@ -8665,6 +8665,132 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  @MainActor func testEmbeddedPDFLinkRecordsHistoryAndRoundTrips() async throws {
+    let db = try Database(inMemory: true)
+    let source = try samplePDF()
+    let fixture = try XCTUnwrap(PDFDocument(url: source))
+    let firstPage = try XCTUnwrap(fixture.page(at: 0))
+    let secondPage = try XCTUnwrap(fixture.page(at: 1))
+    let actionBounds = CGRect(x: 40, y: 460, width: 120, height: 28)
+    let directBounds = CGRect(x: 40, y: 400, width: 120, height: 28)
+    let actionDest = PDFDestination(page: secondPage, at: CGPoint(x: 0, y: secondPage.bounds(for: .cropBox).maxY - 185))
+    let directDest = PDFDestination(page: secondPage, at: CGPoint(x: 0, y: secondPage.bounds(for: .cropBox).maxY - 120))
+    let actionLink = PDFAnnotation(bounds: actionBounds, forType: .link, withProperties: nil)
+    actionLink.action = PDFActionGoTo(destination: actionDest)
+    firstPage.addAnnotation(actionLink)
+    let directLink = PDFAnnotation(bounds: directBounds, forType: .link, withProperties: nil)
+    directLink.destination = directDest
+    firstPage.addAnnotation(directLink)
+    let linkedURL = library.root.appending(path: "Linked-\(UUID().uuidString).pdf")
+    XCTAssertTrue(fixture.write(to: linkedURL))
+    let book = try await library.importSource(linkedURL, db: db)
+
+    let pages = Pages()
+    let view = pages.view
+    let host = ReaderPDFHost(view)
+    host.frame = CGRect(x: 0, y: 0, width: 480, height: 300)
+    host.layoutIfNeeded()
+    pages.show(book, library: library, cards: [])
+    let loadedFirst = try XCTUnwrap(view.document?.page(at: 0))
+    func destination(_ page: PDFPage, offset: CGFloat) -> PDFDestination {
+      PDFDestination(page: page, at: CGPoint(x: 0, y: page.bounds(for: .cropBox).maxY - offset))
+    }
+
+    // 1. GoTo action link records origin passage and supports Back/Forward.
+    view.go(to: destination(loadedFirst, offset: 75))
+    view.layoutIfNeeded()
+    XCTAssertFalse(pages.trail.canGoBack)
+    XCTAssertFalse(pages.trail.canGoForward)
+    let reloadedActionLink = try XCTUnwrap(loadedFirst.annotations.first {
+      $0.type == "Link" && $0.bounds.intersects(actionBounds)
+    })
+    let goToAction = try XCTUnwrap(reloadedActionLink.action as? PDFActionGoTo)
+    let actionCenter = view.convert(CGPoint(x: actionBounds.midX, y: actionBounds.midY), from: loadedFirst)
+    XCTAssertTrue(view.isLinkAnnotation(at: actionCenter))
+    let emptyPaper = view.convert(CGPoint(x: 300, y: 200), from: loadedFirst)
+    XCTAssertFalse(view.isLinkAnnotation(at: emptyPaper))
+
+    view.perform(goToAction)
+    XCTAssertEqual(pages.page, 1)
+    XCTAssertEqual(try XCTUnwrap(view.readingPositionAtTop()).offset, 185, accuracy: 2)
+    XCTAssertTrue(pages.trail.canGoBack)
+    XCTAssertFalse(pages.trail.canGoForward)
+    XCTAssertEqual(pages.trail.visits.count, 2)
+
+    pages.stepHistory(forward: false)
+    XCTAssertEqual(pages.page, 0)
+    XCTAssertEqual(try XCTUnwrap(view.readingPositionAtTop()).offset, 75, accuracy: 2)
+    XCTAssertFalse(pages.trail.canGoBack)
+    XCTAssertTrue(pages.trail.canGoForward)
+
+    pages.stepHistory(forward: true)
+    XCTAssertEqual(pages.page, 1)
+    XCTAssertEqual(try XCTUnwrap(view.readingPositionAtTop()).offset, 185, accuracy: 2)
+    XCTAssertTrue(pages.trail.canGoBack)
+    XCTAssertFalse(pages.trail.canGoForward)
+
+    // 2. Invalid foreign-document GoTo and external URL leave history untouched.
+    final class LinkSpy: NSObject, PDFViewDelegate {
+      var urls: [URL] = []
+      func pdfViewWillClick(onLink sender: PDFView, with url: URL) {
+        urls.append(url)
+      }
+    }
+    let otherDoc = try XCTUnwrap(PDFDocument(url: samplePDF(numbered: true)))
+    let foreignPage = try XCTUnwrap(otherDoc.page(at: 1))
+    let beforeVisits = pages.trail.visits
+    let beforePage = pages.page
+    view.perform(PDFActionGoTo(destination: PDFDestination(page: foreignPage, at: .zero)))
+    XCTAssertEqual(pages.page, beforePage)
+    XCTAssertEqual(pages.trail.visits, beforeVisits)
+    let spy = LinkSpy()
+    let externalURL = try XCTUnwrap(URL(string: "https://example.com"))
+    view.delegate = spy
+    defer { view.delegate = nil }
+    view.perform(PDFActionURL(url: externalURL))
+    XCTAssertEqual(spy.urls, [externalURL])
+    XCTAssertEqual(pages.page, beforePage)
+    XCTAssertEqual(pages.trail.visits, beforeVisits)
+
+    // 3. Direct-destination link records origin once whether routed via action or go(to:).
+    let directPages = Pages()
+    let directView = directPages.view
+    let directHost = ReaderPDFHost(directView)
+    directHost.frame = CGRect(x: 0, y: 0, width: 480, height: 300)
+    directHost.layoutIfNeeded()
+    directPages.show(book, library: library, cards: [])
+    let directFirst = try XCTUnwrap(directView.document?.page(at: 0))
+    directView.go(to: destination(directFirst, offset: 60))
+    directView.layoutIfNeeded()
+    XCTAssertFalse(directPages.trail.canGoBack)
+    let reloadedDirectLink = try XCTUnwrap(directFirst.annotations.first {
+      $0.type == "Link" && $0.bounds.intersects(directBounds)
+    })
+    if let synthesized = reloadedDirectLink.action as? PDFActionGoTo {
+      NotificationCenter.default.post(name: .PDFViewAnnotationWillHit, object: directView,
+                                      userInfo: ["PDFAnnotationHit": reloadedDirectLink])
+      directView.perform(synthesized)
+    } else {
+      let target = try XCTUnwrap(reloadedDirectLink.destination)
+      NotificationCenter.default.post(name: .PDFViewAnnotationWillHit, object: directView,
+                                      userInfo: ["PDFAnnotationHit": reloadedDirectLink])
+      directView.go(to: target)
+    }
+    XCTAssertEqual(directPages.page, 1)
+    XCTAssertEqual(directPages.trail.visits.count, 2)
+    XCTAssertTrue(directPages.trail.canGoBack)
+    directPages.stepHistory(forward: false)
+    XCTAssertEqual(directPages.page, 0)
+    XCTAssertEqual(try XCTUnwrap(directView.readingPositionAtTop()).offset, 60, accuracy: 2)
+    directPages.stepHistory(forward: true)
+    XCTAssertEqual(directPages.page, 1)
+    XCTAssertEqual(try XCTUnwrap(directView.readingPositionAtTop()).offset, 120, accuracy: 2)
+    // A plain programmatic go(to:) without an annotation hit does not append history.
+    let settledVisits = directPages.trail.visits
+    directView.go(to: destination(directFirst, offset: 40))
+    XCTAssertEqual(directPages.trail.visits, settledVisits)
+  }
+
   @MainActor func testPDFHistoryRestoresSamePageAfterReopeningATab() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)

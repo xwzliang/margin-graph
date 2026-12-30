@@ -325,6 +325,36 @@ func samplePDF(numbered: Bool = false, long: Bool = false) throws -> URL {
     }
     #endif
   }
+  #if DEBUG
+  if LibraryStorage.current.isolated && CommandLine.arguments.contains("-samplePDFLink"),
+     !numbered && !long {
+    let data = try Data(contentsOf: url)
+    guard let pdf = PDFDocument(data: data),
+          let first = pdf.page(at: 0),
+          let second = pdf.page(at: 1),
+          let selection = pdf.findString("Field notes", withOptions: []).first,
+          selection.pages.contains(first) else {
+      throw DatabaseError.open("Cannot prepare sample PDF link.")
+    }
+    let pageBounds = first.bounds(for: .mediaBox)
+    let linkBounds = selection.bounds(for: first).insetBy(dx: -2, dy: -2).intersection(pageBounds)
+    guard !linkBounds.isNull && !linkBounds.isEmpty else {
+      throw DatabaseError.open("Cannot locate sample PDF link.")
+    }
+    let targetBounds = second.bounds(for: .mediaBox)
+    let link = PDFAnnotation(bounds: linkBounds, forType: .link, withProperties: nil)
+    let border = PDFBorder()
+    border.lineWidth = 0
+    link.border = border
+    link.color = .clear
+    link.action = PDFActionGoTo(
+      destination: PDFDestination(page: second, at: CGPoint(x: targetBounds.minX, y: targetBounds.maxY)))
+    first.addAnnotation(link)
+    guard pdf.write(to: url) else {
+      throw DatabaseError.open("Cannot write linked sample PDF.")
+    }
+  }
+  #endif
   return url
 }
 

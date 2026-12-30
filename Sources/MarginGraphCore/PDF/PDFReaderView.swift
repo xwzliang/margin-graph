@@ -1079,6 +1079,13 @@ public struct PDFReaderView: NSViewRepresentable {
             }
         }
 
+        func navigateToLinkDestination(pageIndex: Int, destination: PDFDestination) -> Bool {
+            guard let history = parent.history else { return false }
+            history.coordinator = self
+            history.go(to: pageIndex, destination: destination)
+            return true
+        }
+
         var lastJump: PDFJumpTarget?
         var lastPageIndex: Int = 0
         var highlightTask: Task<Void, Never>?
@@ -1112,6 +1119,9 @@ public struct PDFReaderView: NSViewRepresentable {
             removeObserver()
             reader = view
             parent.history?.coordinator = self
+            view.destinationNavigationHandler = { [weak self] pageIndex, destination in
+                self?.navigateToLinkDestination(pageIndex: pageIndex, destination: destination) ?? false
+            }
             observer = NotificationCenter.default.addObserver(
                 forName: .PDFViewPageChanged,
                 object: view,
@@ -1142,6 +1152,7 @@ public struct PDFReaderView: NSViewRepresentable {
     }
 
     public static func dismantleNSView(_ nsView: InteractivePDFView, coordinator: Coordinator) {
+        nsView.destinationNavigationHandler = nil
         nsView.cancelScrollAnimation()
         nsView.removeScrollObserver()
         coordinator.removeObserver()
@@ -1149,6 +1160,138 @@ public struct PDFReaderView: NSViewRepresentable {
 }
 
 public final class InteractivePDFView: PDFView {
+    var destinationNavigationHandler: ((Int, PDFDestination) -> Bool)?
+    private var isNavigatingInternally = false
+
+
+    private func withInternalNavigation<T>(_ body: () -> T) -> T {
+        let previous = isNavigatingInternally
+        isNavigatingInternally = true
+        defer { isNavigatingInternally = previous }
+        return body()
+    }
+
+    private func validInternalDestination(_ destination: PDFDestination?) -> (pageIndex: Int, destination: PDFDestination)? {
+        guard let document,
+              let destination,
+              let targetPage = destination.page,
+              targetPage.document === document else { return nil }
+        let pageIndex = document.index(for: targetPage)
+        guard pageIndex != NSNotFound else { return nil }
+        return (pageIndex, destination)
+    }
+
+    private func internalDestination(for annotation: PDFAnnotation) -> (pageIndex: Int, destination: PDFDestination)? {
+        if let action = annotation.action {
+            guard let goTo = action as? PDFActionGoTo else { return nil }
+            return validInternalDestination(goTo.destination)
+        }
+        return validInternalDestination(annotation.destination)
+    }
+
+    private func linkAnnotation(on page: PDFPage, at pagePoint: CGPoint) -> PDFAnnotation? {
+        var fallback: PDFAnnotation?
+        for annotation in page.annotations.reversed() {
+            guard annotation.shouldDisplay,
+                  annotation.type == "Link",
+                  annotation.bounds.contains(pagePoint),
+                  annotation.action != nil || annotation.destination != nil || annotation.url != nil else {
+                continue
+            }
+            if internalDestination(for: annotation) != nil {
+                return annotation
+            }
+            if fallback == nil {
+                fallback = annotation
+            }
+        }
+        return fallback
+    }
+
+    private func activateLink(_ annotation: PDFAnnotation) {
+        if let action = annotation.action {
+            if let goTo = action as? PDFActionGoTo {
+                activateInternalDestination(goTo.destination)
+                return
+            }
+            perform(action)
+            return
+        }
+        if let destination = annotation.destination {
+            activateInternalDestination(destination)
+            return
+        }
+        if let url = annotation.url {
+            perform(PDFActionURL(url: url))
+        }
+    }
+
+    private func activateInternalDestination(_ destination: PDFDestination?) {
+        guard let valid = validInternalDestination(destination) else { return }
+        clearPendingSelection()
+        clearBrackets()
+        selectedEmphasisPhrase = nil
+        targetCardID = nil
+        selectedCardID = nil
+        selectedSegmentID = nil
+        activeToolbarOwner = .none
+        selectCardHandler?(nil)
+        clearHandles()
+        hideToolbar()
+        if destinationNavigationHandler?(valid.pageIndex, valid.destination) == true {
+            return
+        }
+        withInternalNavigation {
+            super.go(to: valid.destination)
+        }
+        onScroll?()
+    }
+
+    public override func perform(_ action: PDFAction) {
+        guard !isNavigatingInternally else {
+            super.perform(action)
+            return
+        }
+        if let goTo = action as? PDFActionGoTo {
+            guard let valid = validInternalDestination(goTo.destination) else { return }
+            if destinationNavigationHandler?(valid.pageIndex, valid.destination) == true {
+                return
+            }
+        }
+        withInternalNavigation {
+            super.perform(action)
+        }
+    }
+
+    public override func go(to destination: PDFDestination) {
+        if !isNavigatingInternally,
+           let valid = validInternalDestination(destination),
+           destinationNavigationHandler?(valid.pageIndex, valid.destination) == true {
+            return
+        }
+        withInternalNavigation {
+            super.go(to: destination)
+        }
+    }
+
+    public override func go(to page: PDFPage) {
+        withInternalNavigation {
+            super.go(to: page)
+        }
+    }
+
+    public override func go(to selection: PDFSelection) {
+        withInternalNavigation {
+            super.go(to: selection)
+        }
+    }
+
+    public override func go(to rect: CGRect, on page: PDFPage) {
+        withInternalNavigation {
+            super.go(to: rect, on: page)
+        }
+    }
+
     func historyPosition(page: Int) -> PDFPageVisit {
         PDFPageVisit(page, edge: displayMode == .singlePageContinuous ? readingPositionAtTop() : nil)
     }
@@ -1160,27 +1303,29 @@ public final class InteractivePDFView: PDFView {
         let restoring = isRestoringPosition
         isRestoringPosition = true
         defer { isRestoringPosition = restoring }
-        // Follow the outline's original PDF destination, including GoTo
-        // actions. A missing or stale destination falls back to the page.
-        if let destination, destination.page === active {
-            go(to: destination)
-            return
-        }
-        guard displayMode == .singlePageContinuous,
-              let destination = visit.destination(in: document), let edge = destination.page else {
+        withInternalNavigation {
+            // Follow the outline's original PDF destination, including GoTo
+            // actions. A missing or stale destination falls back to the page.
+            if let destination, destination.page === active {
+                go(to: destination)
+                return
+            }
+            guard displayMode == .singlePageContinuous,
+                  let destination = visit.destination(in: document), let edge = destination.page else {
+                go(to: active)
+                return
+            }
+            // Use a single PDFKit jump for a passage on the active page.
+            // Only a visible tail above the active page needs a separate scroll.
+            if active === edge {
+                go(to: destination)
+                return
+            }
             go(to: active)
-            return
+            layoutDocumentView()
+            guard let scroll = activeScrollView else { return }
+            alignReadingEdge(destination.point, on: edge, in: scroll)
         }
-        // Use a single PDFKit jump for a passage on the active page.
-        // Only a visible tail above the active page needs a separate scroll.
-        if active === edge {
-            go(to: destination)
-            return
-        }
-        go(to: active)
-        layoutDocumentView()
-        guard let scroll = activeScrollView else { return }
-        alignReadingEdge(destination.point, on: edge, in: scroll)
     }
 
     fileprivate var modeReturnPoint: PDFModeReturnPoint?
@@ -1282,6 +1427,7 @@ public final class InteractivePDFView: PDFView {
         let page: PDFPage
         let pagePoint: CGPoint
         let viewPoint: CGPoint
+        var link: PDFAnnotation?
         var timer: Timer?
         var didTrigger: Bool = false
     }
@@ -1909,6 +2055,7 @@ public final class InteractivePDFView: PDFView {
                 restorePosition(pageIndex: pending.pageIndex, pageOffsetY: pending.pageOffsetY)
             }
         } else {
+            if holdTracker?.link != nil { holdTracker = nil }
             cancelScrollAnimation()
             removeScrollerStyleObserver()
             removeScrollObserver()
@@ -1917,6 +2064,8 @@ public final class InteractivePDFView: PDFView {
     }
 
     fileprivate func prepareForDocumentChange() {
+        destinationNavigationHandler = nil
+        if holdTracker?.link != nil { holdTracker = nil }
         cancelScrollAnimation()
         pageClickTask?.cancel()
         modeReturnPoint = nil
@@ -1975,7 +2124,9 @@ public final class InteractivePDFView: PDFView {
         let pageBounds = page.bounds(for: .cropBox)
         let targetY = max(pageBounds.minY, pageBounds.maxY - pageOffsetY)
         let dest = PDFDestination(page: page, at: CGPoint(x: pageBounds.minX, y: targetY))
-        go(to: dest)
+        withInternalNavigation {
+            go(to: dest)
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.20) { [weak self] in
             self?.isRestoringPosition = false
         }
@@ -2981,6 +3132,7 @@ public final class InteractivePDFView: PDFView {
     public override func mouseDown(with event: NSEvent) {
         cancelScrollAnimation()
         pageClickTask?.cancel()
+        if holdTracker?.link != nil { holdTracker = nil }
         let viewPoint = convert(event.locationInWindow, from: nil)
         Swift.print("[MouseDown] viewPoint=\(viewPoint) toolbarHidden=\(toolbarHostingView?.isHidden ?? true) toolbarFrame=\(toolbarHostingView?.frame ?? .zero)")
 
@@ -3079,6 +3231,16 @@ public final class InteractivePDFView: PDFView {
         }
 
         if selectionTool == .textSelection {
+            // This tool consumes mouse events before PDFKit. Keep the drag
+            // threshold for selecting text, but let a click follow the link
+            // even when a card highlight covers it.
+            if event.clickCount == 1, let link = linkAnnotation(on: page, at: pagePoint) {
+                holdTracker?.timer?.invalidate()
+                holdTracker = HoldTracker(initialSelectedCardID: selectedCardID, cardHitID: nil,
+                                          page: page, pagePoint: pagePoint, viewPoint: viewPoint, link: link)
+                return
+            }
+
             let hitInfo = cardHitSegment(on: page, at: pagePoint)
             let initialTargetID = selectedCardID ?? hitInfo?.card.id
 
@@ -3369,6 +3531,12 @@ public final class InteractivePDFView: PDFView {
             if tracker.didTrigger {
                 // Hold selection triggered and installed pending selection!
                 return
+            } else if let link = tracker.link {
+                let end = convert(event.locationInWindow, from: nil)
+                if selectionTool == .textSelection,
+                   hypot(end.x - tracker.viewPoint.x, end.y - tracker.viewPoint.y) <= 4 {
+                    activateLink(link)
+                }
             } else if tracker.cardHitID == nil {
                 if pendingSelection == nil && (toolbarHostingView?.isHidden ?? true) {
                     schedulePageClick(event)
@@ -3443,7 +3611,6 @@ public final class InteractivePDFView: PDFView {
         var area = super.areaOfInterest(for: cursorLocation)
         guard selectionTool == .textSelection,
               area.contains(.pageArea),
-              !area.contains(.textArea),
               !area.contains(.linkArea),
               !area.contains(.controlArea),
               !area.contains(.textFieldArea),
@@ -3451,7 +3618,13 @@ public final class InteractivePDFView: PDFView {
             return area
         }
         let pagePoint = convert(cursorLocation, to: page)
-        if nearbyTextSelection(on: page, near: pagePoint) != nil {
+        if page.annotation(at: pagePoint) != nil, linkAnnotation(on: page, at: pagePoint) != nil {
+            area.remove(.textArea)
+            area.insert(.linkArea)
+            return area
+        }
+        if !area.contains(.textArea),
+           nearbyTextSelection(on: page, near: pagePoint) != nil {
             area.insert(.textArea)
         }
         return area
