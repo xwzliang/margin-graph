@@ -13227,12 +13227,15 @@ extension MobileTests {
     XCTAssertTrue(badge.waitForExistence(timeout: 3))
     // Read this transient element before other AX queries and the screenshot.
     let badgeFrame = badge.frame
-    XCTAssertEqual(badge.label, "1 / 2")
+    let badgeLabel = badge.label
+    XCTAssertEqual(badgeLabel, "Go to Page")
+    XCTAssertEqual(tab.value as? String, "1 / 2")
     XCTAssertTrue(app.frame.contains(badgeFrame))
-    let options = app.buttons["Document Options"].firstMatch
-    let paneLeft = app.buttons["Capture area"].frame.minX
-    XCTAssertGreaterThan(badgeFrame.minX, paneLeft)
-    XCTAssertLessThan(badgeFrame.maxX, options.frame.maxX + 4)
+    let pane = app.descendants(matching: .any)["document.pane"].firstMatch
+    XCTAssertTrue(pane.waitForExistence(timeout: 5), app.debugDescription)
+    let paneFrame = pane.frame
+    XCTAssertTrue(paneFrame.contains(badgeFrame),
+                  "badge \(badgeFrame) must stay inside document.pane \(paneFrame)")
     let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     shot.name = "Floating page indicator"
     shot.lifetime = .keepAlways
@@ -13243,21 +13246,19 @@ extension MobileTests {
     app.typeKey(.escape, modifierFlags: [])
     XCTAssertTrue(badge.waitForNonExistence(timeout: 6), app.debugDescription)
     app.typeKey("g", modifierFlags: .command)
-    // The number pad can move this modal after Page is already hittable.
-    // Interacting mid-transition can make XCTest cancel the alert.
-    let jumpPanel = app.alerts.containing(.button, identifier: "pdf.cancelPageJump").firstMatch
-    let field = jumpPanel.textFields["Page"].firstMatch
+    // The number pad can move the in-pane jump panel after Page becomes hittable.
+    let field = pane.textFields["Page"].firstMatch
     var previousFrame: CGRect?
     let settled = NSPredicate { _, _ in
       guard field.exists, field.isHittable else { previousFrame = nil; return false }
       let frame = field.frame
       defer { previousFrame = frame }
-      return frame == previousFrame && jumpPanel.frame.contains(frame)
+      return frame == previousFrame && pane.frame.contains(frame)
     }
     XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: app)],
                                   timeout: 6), .completed)
     XCTAssertEqual(field.value as? String, "1")
-    let go = jumpPanel.buttons["Go"].firstMatch
+    let go = pane.buttons["Go"].firstMatch
     field.tap()
     field.typeText(XCUIKeyboardKey.delete.rawValue + "99")
     XCTAssertFalse(go.isEnabled)
@@ -13270,21 +13271,33 @@ extension MobileTests {
     add(panel)
     go.tap()
     XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 5))
-    let backHistory = app.buttons["Back in page history"].firstMatch
-    let forwardHistory = app.buttons["Forward in page history"].firstMatch
-    XCTAssertFalse(backHistory.exists && backHistory.isHittable)
-    XCTAssertTrue(!backHistory.exists || backHistory.frame.isEmpty)
-    XCTAssertFalse(forwardHistory.exists && forwardHistory.isHittable)
-    XCTAssertTrue(!forwardHistory.exists || forwardHistory.frame.isEmpty)
+    func assertHistory(back: Bool, forward: Bool) {
+      XCTAssertTrue(badge.waitForExistence(timeout: 4))
+      let currentPane = pane.frame
+      XCTAssertTrue(currentPane.contains(badge.frame))
+      for (label, enabled) in [("Back in page history", back), ("Forward in page history", forward)] {
+        let matches = pane.buttons.matching(NSPredicate(format: "label == %@", label))
+        let visible = matches.allElementsBoundByIndex.filter { !$0.frame.isEmpty }
+        XCTAssertEqual(visible.count, 1, label + app.debugDescription)
+        guard let control = visible.first else { return }
+        XCTAssertEqual(control.isEnabled, enabled, label)
+        if enabled { XCTAssertTrue(control.isHittable, label) }
+        XCTAssertTrue(app.frame.contains(control.frame))
+        XCTAssertTrue(currentPane.contains(control.frame))
+      }
+    }
     app.typeKey(.command, modifierFlags: [])
     app.typeKey("[", modifierFlags: .command)
     XCTAssertTrue(pdfTab(at: "1 / 2", in: app).waitForExistence(timeout: 5))
+    assertHistory(back: false, forward: true)
     app.typeKey("]", modifierFlags: .command)
     XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 5))
+    assertHistory(back: true, forward: false)
     XCTAssertTrue(badge.waitForExistence(timeout: 3))
     badge.tap()
     XCTAssertTrue(field.waitForExistence(timeout: 5))
-    let cancel = jumpPanel.buttons["pdf.cancelPageJump"].firstMatch
+    XCTAssertEqual(field.value as? String, "2")
+    let cancel = pane.buttons["pdf.cancelPageJump"].firstMatch
     XCTAssertTrue(cancel.waitForExistence(timeout: 5))
     tapVisibleCenter(cancel, in: app)
     XCTAssertTrue(field.waitForNonExistence(timeout: 5))
@@ -13601,6 +13614,25 @@ private func pdfFindField(in app: XCUIApplication, file: StaticString = #filePat
   return field
 }
 
+private func readingTool(_ label: String, in app: XCUIApplication) -> XCUIElement {
+  let toolbar = app.descendants(matching: .any)["document.toolbar"].firstMatch
+  let actionPanel = app.descendants(matching: .any)["notebook.actionPanel"].firstMatch
+  let readingTools = toolbar.buttons["Reading Tools"].firstMatch
+  let direct = toolbar.buttons[label].firstMatch
+  if direct.exists { return direct }
+  let grouped = actionPanel.buttons[label].firstMatch
+  if actionPanel.exists && grouped.exists { return grouped }
+  XCTAssertTrue(readingTools.waitForExistence(timeout: 5), app.debugDescription)
+  tapVisibleCenter(readingTools, in: app)
+  XCTAssertTrue(actionPanel.waitForExistence(timeout: 5), app.debugDescription)
+  let toolbarFrame = toolbar.frame
+  XCTAssertTrue(app.frame.contains(actionPanel.frame), app.debugDescription)
+  XCTAssertGreaterThanOrEqual(actionPanel.frame.minX, toolbarFrame.minX)
+  XCTAssertLessThanOrEqual(actionPanel.frame.maxX, toolbarFrame.maxX)
+  XCTAssertTrue(grouped.waitForExistence(timeout: 5), label + app.debugDescription)
+  return grouped
+}
+
 private func dismissBookmarks(_ app: XCUIApplication) {
   app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.9)).tap()
   XCTAssertTrue(app.descendants(matching: .any)["pdf.bookmarks"].firstMatch.waitForNonExistence(timeout: 4))
@@ -13619,10 +13651,9 @@ extension MobileTests {
     app.buttons["book-Field notes"].tap()
     revealDocumentControlsIfNeeded(app)
     XCTAssertTrue(pdfTab(at: "20 / 32", in: app).waitForExistence(timeout: 6))
-    let anchor = app.buttons["Open bookmarks"].firstMatch
     let panel = app.descendants(matching: .any)["pdf.bookmarks"].firstMatch
     func open() {
-      tapVisibleCenter(anchor, in: app)
+      tapVisibleCenter(readingTool("Open bookmarks", in: app), in: app)
       XCTAssertTrue(panel.waitForExistence(timeout: 5))
     }
     func check(_ number: Int, current: Bool, name: String) {
@@ -13667,24 +13698,31 @@ extension MobileTests {
     app.launch()
     app.buttons["book-Field notes"].tap()
     revealDocumentControlsIfNeeded(app)
-    let anchor = app.buttons["Open bookmarks"].firstMatch
+    let toolbar = app.descendants(matching: .any)["document.toolbar"].firstMatch
+    XCTAssertTrue(toolbar.waitForExistence(timeout: 5), app.debugDescription)
+    let actionPanel = app.descendants(matching: .any)["notebook.actionPanel"].firstMatch
+    let readingTools = toolbar.buttons["Reading Tools"].firstMatch
     let panel = app.descendants(matching: .any)["pdf.bookmarks"].firstMatch
     func open() {
-      XCTAssertTrue(anchor.waitForExistence(timeout: 5))
-      tapVisibleCenter(anchor, in: app)
+      tapVisibleCenter(readingTool("Open bookmarks", in: app), in: app)
       XCTAssertTrue(panel.waitForExistence(timeout: 5))
     }
-    let documentToolbar = app.descendants(matching: .any)["document.toolbar"].firstMatch.frame
+    let documentToolbar = toolbar.frame
     open()
     XCTAssertTrue(app.staticTexts["No Bookmarks in this document"].exists)
     panel.buttons["Bookmark page 1"].tap()
+    XCTAssertTrue(panel.buttons["Page 1"].waitForExistence(timeout: 4))
     XCTAssertTrue(panel.buttons["Page 1"].isSelected)
+    XCTAssertTrue(panel.buttons["Page 1"].isHittable)
     dismissBookmarks(app)
     notebookDocumentAction("Next page", in: app)
-    let toggle = app.buttons["Add bookmark"].firstMatch
-    XCTAssertTrue(toggle.waitForExistence(timeout: 4))
-    tapVisibleCenter(toggle, in: app)
-    XCTAssertTrue(app.buttons["Remove bookmark"].firstMatch.waitForExistence(timeout: 5))
+    tapVisibleCenter(readingTool("Add bookmark", in: app), in: app)
+    if readingTools.exists {
+      XCTAssertTrue(actionPanel.waitForNonExistence(timeout: 4), app.debugDescription)
+      XCTAssertTrue(readingTool("Remove bookmark", in: app).isSelected, app.debugDescription)
+    } else {
+      XCTAssertTrue(toolbar.buttons["Remove bookmark"].firstMatch.waitForExistence(timeout: 5))
+    }
     open()
     XCTAssertTrue(panel.buttons["Page 2"].isSelected)
     XCTAssertTrue(panel.buttons["Page 1"].frame.minY < panel.buttons["Page 2"].frame.minY)
@@ -13704,15 +13742,30 @@ extension MobileTests {
     notebookDocumentAction("Next page", in: app)
     open()
     panel.buttons["Bookmark page 2"].tap()
-    device.orientation = pad ? .portrait : .landscapeLeft
     XCTAssertTrue(panel.buttons["Delete All Bookmarks"].waitForExistence(timeout: 5))
+    device.orientation = pad ? .portrait : .landscapeLeft
+    // The workspace dismisses transient menus when rotation changes the
+    // split layout. Reopen from the new anchor and check the saved rows.
+    if !panel.exists {
+      revealDocumentControlsIfNeeded(app)
+      open()
+    }
+    XCTAssertTrue(panel.buttons["Delete All Bookmarks"].waitForExistence(timeout: 5))
+    XCTAssertTrue(panel.buttons["Page 2"].exists)
     XCTAssertTrue(app.frame.contains(panel.frame))
     panel.buttons["Delete All Bookmarks"].tap()
     XCTAssertTrue(app.staticTexts["No Bookmarks in this document"].waitForExistence(timeout: 5))
     app.typeKey(.command, modifierFlags: [])
     app.typeKey(".", modifierFlags: .command)
     XCTAssertTrue(panel.waitForNonExistence(timeout: 4))
-    XCTAssertTrue(app.buttons["Add bookmark"].exists)
+    if readingTools.exists {
+      XCTAssertFalse(readingTool("Add bookmark", in: app).isSelected, app.debugDescription)
+      app.typeKey(.command, modifierFlags: [])
+      app.typeKey(".", modifierFlags: .command)
+      XCTAssertTrue(actionPanel.waitForNonExistence(timeout: 4), app.debugDescription)
+    } else {
+      XCTAssertTrue(toolbar.buttons["Add bookmark"].firstMatch.exists)
+    }
   }
 }
 

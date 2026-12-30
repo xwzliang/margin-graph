@@ -5851,3 +5851,7 @@ Build the two macOS products separately via `bash scripts/build-mac-bundle.sh re
   - Route an internal reference through the same passage history as the contents panel. Capture the source before PDFKit moves. Keep restoration, Back, Forward and external URLs out of new visits.
   - A Mac text-selection click can be consumed before PDFKit performs the action. Check the link under any highlight, then distinguish a click from a drag. PDFKit reports `PDFAnnotation.type` as `"Link"` while `PDFAnnotationSubtype.link.rawValue` is `"/Link"`.
   - Exercise a real click or tap as well as direct actions. Use the visible arrows beside the page number and verify the scroll offset on both legs. The zero-size keyboard shortcut buttons share their accessibility labels.
+- **Mobile bookmarks and restoration**
+  - A SwiftUI List inside the vertically fixed-size in-window popover can measure zero tall even with saved bookmarks. Supply a row-based height capped by the pane's available list height. Check the first saved row and scrolling to a distant row.
+  - A pending PDF restore can emit a temporary first-page notification. Verify the visible text, tab value and nearest bookmark agree after layout. Keep delayed updates tied to the restored anchor so a subsequent jump takes priority.
+  - Read the page number from the document tab and check the Go to Page button separately. On compact toolbars open Reading Tools first. A change of split layout dismisses transient menus, so recheck bounds after reopening from the new anchor.

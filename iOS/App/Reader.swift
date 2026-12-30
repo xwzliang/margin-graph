@@ -1002,9 +1002,9 @@ struct PDFNoteHit {
     let center = CGPoint(x: bounds.midX, y: bounds.midY)
     let active = aligned ? (page(for: center, nearest: false) ?? currentPage ?? edge) : edge
     rememberAnchor(destination, page: active)
-    guard active !== edge else { return }
-    // First open can restore during layout. Ignore a delayed update after
-    // navigation, a scroll, or another tab replacing this document.
+    // Initial layout can report page one before PDFKit restores the saved
+    // edge. Reconcile the badge even if the active page is the edge itself.
+    // Ignore a delayed update after navigation, a scroll or a tab change.
     DispatchQueue.main.async { [weak self] in
       guard let self, self.preservedAnchor?.destination === destination,
             self.document === document, active.document === document else { return }
@@ -1374,7 +1374,8 @@ extension PDFView {
   // A valid page notification can also require saving the viewport
   // even when the offset observer has already updated the page index.
   @discardableResult func syncVisiblePage() -> Bool {
-    guard let pdf = view.document, let p = view.liveReadingPage,
+    guard view.pendingReadingOffset == nil,
+          let pdf = view.document, let p = view.liveReadingPage,
           p.document === pdf, book != nil else { return false }
     let index = pdf.index(for: p)
     guard index != NSNotFound, index < pdf.pageCount else { return false }
@@ -1634,6 +1635,12 @@ extension PDFView {
     else { return }
     view.go(to: p)
     page = pdf.index(for: p)
+    // A jump before the host attaches supersedes any saved offset. PDFKit
+    // can show page one during its first layout even after go(to:) succeeds.
+    if page > 0, displayMode == .continuous, view.superview == nil || view.bounds.isEmpty {
+      let bounds = p.bounds(for: .cropBox)
+      view.pendingReadingOffset = PDFDestination(page: p, at: CGPoint(x: bounds.minX, y: bounds.maxY))
+    }
   }
   private func observeFind() {
     guard let pdf = view.document else { return }

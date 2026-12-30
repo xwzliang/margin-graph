@@ -73,7 +73,13 @@ struct PDFBookmarksPanel: View {
                             if !Task.isCancelled { proxy.scrollTo(page, anchor: .center) }
                         }
                 }
+                #if os(iOS)
+                // The popover measures its ideal height. A List with only a
+                // maximum height can report zero even when it contains rows.
+                .frame(height: min(listHeight, CGFloat(pages.count) * (target + 1)))
+                #else
                 .frame(maxHeight: listHeight)
+                #endif
                 if pages.count > 1 {
                     Divider()
                     Button(action: removeAll) {
