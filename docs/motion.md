@@ -62,6 +62,29 @@ MARGINGRAPH_PROFILE=1 swift test --filter MotionProfileTests.testLargeSplitCaden
 python3 scripts/frame-cadence.py "$TMPDIR"mg-cadence-mac-*.csv
 ```
 
+For iOS, install a Debug build on a
+[test simulator](https://developer.apple.com/documentation/xcode/interacting-with-devices-using-the-command-line)
+and set `DEVICE` to its UDID. The app opens the generated Field notes
+fixture only when isolated testing, the large fixture, and profiling are
+all enabled. The isolated test harness disables UIKit animations. The
+display link moves the actual scroll offsets directly, so this measures
+sustained scrolling without gesture recognition or inertial deceleration.
+Wait for `[LargeSplitCadence] done` before reading the files in another
+terminal. A failed run can leave files from an earlier run in place.
+
+```sh
+xcrun simctl launch --console "$DEVICE" com.broliang.MarginGraph \
+  -isolatedStudyTest -largeStudy -profileCadence -stackNotebookPanes NO \
+  -notebookWidthFraction 0.5 -freeformMap NO
+```
+
+In the second terminal, use the same simulator UDID.
+
+```sh
+data=$(xcrun simctl get_app_container "$DEVICE" com.broliang.MarginGraph data)
+python3 scripts/frame-cadence.py "$data"/tmp/mg-cadence-ios-*.csv
+```
+
 Each run replaces its platform's three CSV files. Save them separately
 before repeating. The report measures main-thread display-link cadence.
 A gap over 1.5 times the previous callback's requested interval signals a

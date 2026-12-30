@@ -434,21 +434,35 @@ struct Study: View {
       ) {
         scale, region in
         let title = position.titleCard
-        let prepared = position.buffer.prepared.union(position.buffer.priority)
+        let titleID = title?.id
+        let selecting = position.selecting
+        let draggingCardID = freeformDrag.cardID
         let activeTransition = motion.transition(for: snapshot, reduceMotion: reduceMotion)
         let previousFrames = activeTransition.previousFrames
         let animatingLayout = !previousFrames.isEmpty
         // Multi-selection and accessibility need every card's bounds. Keep
         // cards in either endpoint mounted so fold/drop motion never churns rows.
         let cameraShift0 = activeTransition.cameraShift
-        let previousRegion = region.offsetBy(dx: -cameraShift0.x, dy: -cameraShift0.y)
-        let mounted = rows.count <= 80 || position.selecting || voiceOver || switchControl || assistiveTouch ? rows : rows.filter {
-          $0.id == selection || $0.id == actions || $0.id == title?.id ||
-            $0.id == activeTransition.anchorID ||
-            $0.id == freeformDrag.cardID || prepared.contains($0.id) ||
-            layout.frames[$0.id].map(region.intersects) == true ||
-            (animatingLayout && previousFrames[$0.id].map(previousRegion.intersects) == true)
-        }
+        let frames = layout.frames
+        let mounted: [Branch] = {
+          guard rows.count > 80, !selecting, !voiceOver, !switchControl, !assistiveTouch else {
+            return rows
+          }
+          let basePrepared = position.buffer.prepared
+          let priority = position.buffer.priority
+          let prepared = priority.isEmpty ? basePrepared : (basePrepared.isEmpty ? priority : basePrepared.union(priority))
+          let hasPrepared = !prepared.isEmpty
+          let anchorID = activeTransition.anchorID
+          let previousRegion = animatingLayout ? region.offsetBy(dx: -cameraShift0.x, dy: -cameraShift0.y) : .zero
+          return rows.filter { row in
+            let id = row.id
+            return id == selection || id == actions || id == titleID ||
+              id == anchorID || id == draggingCardID ||
+              (hasPrepared && prepared.contains(id)) ||
+              frames[id].map(region.intersects) == true ||
+              (animatingLayout && previousFrames[id].map(previousRegion.intersects) == true)
+          }
+        }()
         AnimatableMapContent(progress: activeTransition.progress) { progress in
           let _ = motion.recordRendered(progress)
           let interpolating = animatingLayout && progress < 0.9999
@@ -459,20 +473,20 @@ struct Study: View {
           let drawFrames = interpolating
             ? MindMapFrameInterpolator.interpolate(
                 from: previousFrames,
-                to: layout.frames,
+                to: frames,
                 progress: progress
               ) { id in
                 MapFrameMotion.fallbackOrigin(
                   for: id,
                   from: previousFrames,
-                  to: layout.frames,
+                  to: frames,
                   parents: activeTransition.fallbackParents
                 )
               }
-            : layout.frames
+            : frames
           let appearingOpacity = interpolating ? clamped : 1.0
           ZStack(alignment: .topLeading) {
-            MapConnectors(nodes: nodes, links: links, frames: layout.frames,
+            MapConnectors(nodes: nodes, links: links, frames: frames,
                           animatedFrames: interpolating ? drawFrames : nil,
                           previousFrames: interpolating ? previousFrames : nil,
                           appearingOpacity: appearingOpacity,
@@ -481,13 +495,13 @@ struct Study: View {
             MapRowActions(activate: activate, editTitle: editTitle, commit: commit) { handlers in
               ForEach(mounted) { row in
                 if let r = drawFrames[row.id] {
-                  let staticFrame = layout.frames[row.id] ?? r
+                  let staticFrame = frames[row.id] ?? r
                   let tint = MarginNoteTheme.cardColors(for: row.card.colorIndex)
-                  let editing = title?.id == row.id
+                  let editing = titleID == row.id
                   let canRename = edits != nil && !MindMapLayers.isAnchor(row.card) && !(freeform && arranging)
-                  let highlighted = !position.selecting && (arranging ? toolbarID : selected) == row.id
-                  let reusable = !highlighted && !editing && !arranging && !position.selecting &&
-                    !searching && matchIDs.isEmpty && dockID != row.id && freeformDrag.cardID == nil
+                  let highlighted = !selecting && (arranging ? toolbarID : selected) == row.id
+                  let reusable = !highlighted && !editing && !arranging && !selecting &&
+                    !searching && matchIDs.isEmpty && dockID != row.id && draggingCardID == nil
                   let cardOpacity = (interpolating && previousFrames[row.id] == nil) ? appearingOpacity : 1.0
                   MapRowSurface(snapshot: snapshot, id: row.id, revision: reusable ? nil : UUID(),
                                 editable: edits != nil, highlighted: highlighted) { highlighted in
@@ -561,15 +575,15 @@ struct Study: View {
                         MindMapMatchRing(current: search.current == row.id).allowsHitTesting(false)
                       }
                     }
-                    .modifier(MapSelectionAnchor(id: row.id, active: position.selecting))
-                    .mapCardEmphasis(dragging: freeformDrag.cardID == row.id, dimmed: searching && !matchIDs.contains(row.id))
-                    .modifier(BranchDragSource(neighbors: neighbors[row.id], enabled: edits != nil && !editing && !freeform && !position.selecting, card: row.card, cards: visibleCards,
-                                               frames: layout.frames, drag: drag, commit: { handlers.commit($0, $1) }))
+                    .modifier(MapSelectionAnchor(id: row.id, active: selecting))
+                    .mapCardEmphasis(dragging: draggingCardID == row.id, dimmed: searching && !matchIDs.contains(row.id))
+                    .modifier(BranchDragSource(neighbors: neighbors[row.id], enabled: edits != nil && !editing && !freeform && !selecting, card: row.card, cards: visibleCards,
+                                               frames: frames, drag: drag, commit: { handlers.commit($0, $1) }))
                   }.equatable()
                   .opacity(cardOpacity)
                   .frame(width: r.width, height: r.height, alignment: .topLeading)
                   .offset(x: r.minX, y: r.minY)
-                  .zIndex(freeformDrag.cardID == row.id ? 2 : 0).id(row.id)
+                  .zIndex(draggingCardID == row.id ? 2 : 0).id(row.id)
                   if !(freeform && arranging) && parents.contains(row.id) {
                     // Keep the fold target independent of the card drag recognizer.
                     let hit = min(72, max(26, 44 / scale))
@@ -3435,6 +3449,18 @@ private struct MapSearchJump: Equatable {
   let docked: Bool
 }
 
+// Isolate buffer.region reads so overscan shifts rebuild only buffered
+// canvas rows rather than ZoomCanvas's scroll container and HUD chrome.
+private struct BufferedMapContent<Content: View>: View {
+  let buffer: MapRowBuffer
+  let scale: CGFloat
+  let content: (CGFloat, CGRect) -> Content
+
+  var body: some View {
+    content(scale, buffer.region)
+  }
+}
+
 // Pinching changes the transform only. Keep hierarchy traversal and text measurement outside it.
 private struct ZoomCanvas<Content: View>: View {
   let batch: MapBatchActions?
@@ -3580,7 +3606,7 @@ private struct ZoomCanvas<Content: View>: View {
       VStack(spacing: 0) {
         GeometryReader { viewport in
           ScrollView([.horizontal, .vertical]) {
-            content(scale, position.buffer.region)
+            BufferedMapContent(buffer: position.buffer, scale: scale, content: content)
               // Keep the canvas as a separate accessibility container. On
               // iOS 26 a lone card otherwise inherits the drop area's bounds.
               .accessibilityElement(children: .contain)
@@ -4026,6 +4052,11 @@ private struct ZoomCanvas<Content: View>: View {
     }
     .onAppear {
       motion.attach(probe: paperProbe, position: position)
+      #if DEBUG
+      LargeSplitCadenceDriver.startIfNeeded(paperProbe: paperProbe) { next in
+        MotionTokens.withMotion(MotionTokens.camera, reduceMotion: true) { zoom = next }
+      }
+      #endif
     }
     .onChange(of: scale, initial: true) { _, value in position.scale = value }
   }
@@ -4414,3 +4445,278 @@ private struct DeckCandidates: View {
     }
   }
 }
+
+#if DEBUG
+@MainActor private enum LargeSplitCadenceDriver {
+  static let isEnabled = LibraryStorage.current.isolated
+    && ["-isolatedStudyTest", "-largeStudy", "-profileCadence"].allSatisfy(CommandLine.arguments.contains)
+    && !CommandLine.arguments.contains("-preferStudySnapshot")
+
+  private static let targetZoom: CGFloat = 0.85
+  private static let targetTravel: CGFloat = 3000
+  private static let minimumTravel: CGFloat = 2500
+  private static let expectedCards = 564
+  private static let expectedPages = 441
+  private static var didStart = false
+
+  @MainActor private struct Axis {
+    let scrollView: UIScrollView
+    let start: CGPoint
+    let range: ClosedRange<CGFloat>
+    let distance: CGFloat
+    var minY = CGFloat.infinity
+    var maxY = -CGFloat.infinity
+
+    var moved: CGFloat {
+      maxY >= minY ? maxY - minY : 0
+    }
+
+    mutating func reset() {
+      minY = .infinity
+      maxY = -.infinity
+      scrollView.setContentOffset(start, animated: false)
+    }
+
+    mutating func step(_ fraction: CGFloat) {
+      let targetY = clamp(start.y + distance * fraction, to: range)
+      scrollView.setContentOffset(CGPoint(x: start.x, y: targetY), animated: false)
+      let currentY = scrollView.contentOffset.y
+      minY = min(minY, currentY)
+      maxY = max(maxY, currentY)
+    }
+  }
+
+  static func startIfNeeded(
+    paperProbe: MapPaperOrigin.Probe,
+    setZoom: @escaping @MainActor (CGFloat) -> Void
+  ) {
+    guard isEnabled, !didStart else { return }
+    didStart = true
+    Task { @MainActor in
+      await run(paperProbe: paperProbe, setZoom: setZoom)
+    }
+  }
+
+  private static func log(_ message: String) {
+    print(message)
+    fflush(stdout)
+  }
+
+  private static func fail(_ message: String) {
+    log("[LargeSplitCadence] ERROR: \(message)")
+  }
+
+  private static func clamp(_ value: CGFloat, to range: ClosedRange<CGFloat>) -> CGFloat {
+    min(range.upperBound, max(range.lowerBound, value))
+  }
+
+  private static func axisRange(_ scrollView: UIScrollView, vertical: Bool) -> ClosedRange<CGFloat> {
+    let insets = scrollView.adjustedContentInset
+    let lower = vertical ? -insets.top : -insets.left
+    let upper = vertical
+      ? scrollView.contentSize.height - scrollView.bounds.height + insets.bottom
+      : scrollView.contentSize.width - scrollView.bounds.width + insets.right
+    return lower...max(lower, upper)
+  }
+
+  private static func isVisible(_ view: UIView, in window: UIWindow) -> Bool {
+    let intersection = view.convert(view.bounds, to: window).intersection(window.bounds)
+    return view.window === window
+      && !view.isHidden
+      && view.alpha > 0.01
+      && !intersection.isNull
+      && intersection.width >= 120
+      && intersection.height >= 120
+  }
+
+  private static func findPDF(in view: UIView, window: UIWindow) -> (PDFView, UIScrollView)? {
+    guard !view.isHidden, view.alpha > 0.01 else { return nil }
+    if let pdfView = view as? PDFView,
+       (pdfView.document?.pageCount ?? 0) > 0,
+       let scrollView = pdfView.documentView?.enclosingScroll,
+       isVisible(scrollView, in: window) {
+      return (pdfView, scrollView)
+    }
+    return view.subviews.lazy.compactMap { findPDF(in: $0, window: window) }.first
+  }
+
+  private static func isClose(_ first: [CGFloat], _ second: [CGFloat]) -> Bool {
+    zip(first, second).allSatisfy { abs($0 - $1) <= 1 }
+  }
+
+  private static func run(
+    paperProbe: MapPaperOrigin.Probe,
+    setZoom: @escaping @MainActor (CGFloat) -> Void
+  ) async {
+    let readyDeadline = ContinuousClock.now + .seconds(25)
+    var previousSnapshot: [CGFloat]?
+    var stableCount = 0
+    var ready: (UIWindow, MapPaperOrigin.PaperView, UIScrollView, PDFView, UIScrollView)?
+
+    while ContinuousClock.now < readyDeadline, ready == nil {
+      if let paper = paperProbe.view as? MapPaperOrigin.PaperView,
+         let window = paper.window,
+         !paper.isHidden,
+         paper.alpha > 0.01,
+         let mapScroll = paper.enclosingScroll,
+         isVisible(mapScroll, in: window),
+         let (pdfView, pdfScroll) = findPDF(in: window, window: window) {
+        window.layoutIfNeeded()
+        let cards = paper.frames.count
+        let pages = pdfView.document?.pageCount ?? 0
+        if cards >= 500 && pages >= 400 {
+          let snapshot: [CGFloat] = [
+            CGFloat(cards * 2),
+            CGFloat(pages * 2),
+            paper.mapScale * 200,
+            mapScroll.bounds.width,
+            mapScroll.bounds.height,
+            mapScroll.contentSize.width,
+            mapScroll.contentSize.height,
+            pdfScroll.bounds.width,
+            pdfScroll.bounds.height,
+            pdfScroll.contentSize.width,
+            pdfScroll.contentSize.height
+          ]
+          stableCount = previousSnapshot.map { isClose($0, snapshot) ? stableCount + 1 : 1 } ?? 1
+          previousSnapshot = snapshot
+          if stableCount >= 3 {
+            ready = (window, paper, mapScroll, pdfView, pdfScroll)
+          }
+        }
+      }
+      if ready == nil {
+        do {
+          try await Task.sleep(for: .milliseconds(150))
+        } catch {
+          return
+        }
+      }
+    }
+
+    guard let (window, paper, mapScroll, pdfView, pdfScroll) = ready else {
+      return fail("Timed out waiting for stable split views")
+    }
+    let cardCount = paper.frames.count
+    let pageCount = pdfView.document?.pageCount ?? 0
+    guard cardCount == expectedCards, pageCount == expectedPages else {
+      return fail("Unexpected fixture counts cards=\(cardCount) pages=\(pageCount)")
+    }
+
+    let zoomBefore = paper.mapScale
+    setZoom(targetZoom)
+    let zoomDeadline = ContinuousClock.now + .seconds(3)
+    var previousZoomSize: [CGFloat] = [0, 0]
+    var zoomStableCount = 0
+    while ContinuousClock.now < zoomDeadline {
+      window.layoutIfNeeded()
+      let currentSize = [mapScroll.contentSize.width, mapScroll.contentSize.height]
+      if abs(paper.mapScale - targetZoom) < 0.01 {
+        zoomStableCount = isClose(previousZoomSize, currentSize) ? zoomStableCount + 1 : 1
+        previousZoomSize = currentSize
+        if zoomStableCount >= 2 { break }
+      } else {
+        zoomStableCount = 0
+      }
+      do {
+        try await Task.sleep(for: .milliseconds(100))
+      } catch {
+        return
+      }
+    }
+    window.layoutIfNeeded()
+    guard abs(paper.mapScale - targetZoom) < 0.01 else {
+      return fail("Zoom did not settle at \(targetZoom)")
+    }
+
+    let contentBounds = paper.frames.values.reduce(CGRect.null) { $0.union($1) }
+    let mapX = axisRange(mapScroll, vertical: false)
+    let mapY = axisRange(mapScroll, vertical: true)
+    let pdfX = axisRange(pdfScroll, vertical: false)
+    let pdfY = axisRange(pdfScroll, vertical: true)
+    var mapStart = CGPoint(x: clamp(mapScroll.contentOffset.x, to: mapX), y: mapY.lowerBound)
+    var mapMaxY = mapY.upperBound
+    if !contentBounds.isNull {
+      let topPoint = CGPoint(
+        x: max(0, contentBounds.minX * paper.mapScale),
+        y: max(0, contentBounds.minY * paper.mapScale)
+      )
+      let top = paper.convert(topPoint, to: mapScroll)
+      mapStart = CGPoint(x: clamp(top.x - 16, to: mapX), y: clamp(top.y - 16, to: mapY))
+      let bottom = paper.convert(CGPoint(x: 0, y: contentBounds.maxY * paper.mapScale), to: mapScroll).y
+      let cardMaxY = clamp(bottom - mapScroll.bounds.height + 16, to: mapStart.y...mapY.upperBound)
+      if cardMaxY > mapStart.y {
+        mapMaxY = cardMaxY
+      }
+    }
+    var mapAxis = Axis(
+      scrollView: mapScroll,
+      start: mapStart,
+      range: mapY,
+      distance: min(targetTravel, max(0, mapMaxY - mapStart.y))
+    )
+    let pdfStart = CGPoint(x: clamp(pdfScroll.contentOffset.x, to: pdfX), y: pdfY.lowerBound)
+    var pdfAxis = Axis(
+      scrollView: pdfScroll,
+      start: pdfStart,
+      range: pdfY,
+      distance: min(targetTravel, max(0, pdfY.upperBound - pdfStart.y))
+    )
+    guard mapAxis.distance >= minimumTravel, pdfAxis.distance >= minimumTravel else {
+      return fail("Insufficient scroll travel map=\(Int(mapAxis.distance)) pdf=\(Int(pdfAxis.distance))")
+    }
+
+    mapAxis.reset()
+    pdfAxis.reset()
+    log(
+      "[LargeSplitCadence] start cards=\(cardCount) pages=\(pageCount) "
+        + "zoomBefore=\(String(format: "%.2f", zoomBefore)) "
+        + "zoom=\(String(format: "%.2f", paper.mapScale)) "
+        + "mapStartY=\(Int(mapAxis.start.y.rounded())) mapDist=\(Int(mapAxis.distance.rounded())) "
+        + "pdfStartY=\(Int(pdfAxis.start.y.rounded())) pdfDist=\(Int(pdfAxis.distance.rounded()))"
+    )
+
+    do {
+      try await Task.sleep(for: .seconds(2))
+      let phases: [(name: String, moveMap: Bool, movePDF: Bool)] = [
+        ("ios-map", true, false),
+        ("ios-pdf", false, true),
+        ("ios-split", true, true)
+      ]
+      for (index, phase) in phases.enumerated() {
+        guard paper.window === window, pdfView.window === window else {
+          return fail("Split views detached before \(phase.name)")
+        }
+        mapAxis.reset()
+        pdfAxis.reset()
+        if index > 0 {
+          try await Task.sleep(for: .milliseconds(250))
+        }
+        var ticks = 0
+        let csv = try await FrameCadenceProbe.run(window: window, phase: phase.name, seconds: 4) { progress in
+          ticks += 1
+          let fraction = CGFloat(0.5 - 0.5 * cos(2 * .pi * min(1, max(0, progress))))
+          if phase.moveMap { mapAxis.step(fraction) }
+          if phase.movePDF { pdfAxis.step(fraction) }
+        }
+        guard ticks > 0 else {
+          return fail("\(phase.name) recorded 0 ticks")
+        }
+        guard !phase.moveMap || mapAxis.moved >= minimumTravel else {
+          return fail("\(phase.name) insufficient map movement \(Int(mapAxis.moved.rounded()))")
+        }
+        guard !phase.movePDF || pdfAxis.moved >= minimumTravel else {
+          return fail("\(phase.name) insufficient pdf movement \(Int(pdfAxis.moved.rounded()))")
+        }
+        log(
+          "[LargeSplitCadence] phase=\(phase.name) csv=\(csv.path) ticks=\(ticks) "
+            + "mapMoved=\(Int(mapAxis.moved.rounded())) pdfMoved=\(Int(pdfAxis.moved.rounded()))"
+        )
+      }
+      log("[LargeSplitCadence] done cards=\(cardCount) pages=\(pageCount)")
+    } catch {
+      fail(error.localizedDescription)
+    }
+  }
+}
+#endif

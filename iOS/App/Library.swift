@@ -1115,6 +1115,18 @@ struct Shelf: View {
   @State private var path = NavigationPath()
   @State private var mountedLibrary: UUID?
   @State private var createdTopic: UUID?
+  #if DEBUG
+  @State private var didAutoOpenProfile = false
+  private static let isCadenceProfileEnabled = LibraryStorage.current.isolated
+    && ["-isolatedStudyTest", "-largeStudy", "-profileCadence"].allSatisfy(CommandLine.arguments.contains)
+    && !CommandLine.arguments.contains("-preferStudySnapshot")
+
+  private var cadenceProfileReady: Bool {
+    Self.isCadenceProfileEnabled && !didAutoOpenProfile && window == nil && path.isEmpty
+      && mountedLibrary == store.library.id && !store.busy && store.db != nil
+      && store.books.contains { $0.title == "Field notes" && $0.totalPages == 441 }
+  }
+  #endif
   @State private var tab = MainNavigationTab.document
   @State private var notes: ZettelWorkspaceStore?
   @State private var notesNavigationID = UUID()
@@ -1751,6 +1763,22 @@ struct Shelf: View {
       tab = .study
       path = NavigationPath([window])
     }
+    #if DEBUG
+    .onChange(of: cadenceProfileReady, initial: true) { _, ready in
+      guard ready,
+            let book = store.books.first(where: { $0.title == "Field notes" && $0.totalPages == 441 })
+      else { return }
+      didAutoOpenProfile = true
+      do {
+        let topicID = try store.openBook(book)
+        path.append(ImportedStudy(topic: topicID))
+      } catch {
+        store.error = error.localizedDescription
+        print("[LargeSplitCadence] ERROR: \(error.localizedDescription)")
+        fflush(stdout)
+      }
+    }
+    #endif
     .modifier(OfferPDFHighlights(batch: $newPDFs) { topic in
       tab = .study
       filter = ""

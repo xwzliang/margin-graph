@@ -775,6 +775,7 @@ struct PDFNoteHit {
     layer.zPosition = 5
     return layer
   }()
+  private var lastSeparatorState: (frame: CGRect, rects: [CGRect])?
 
   // A tall pane can fit the whole document. PDFKit then clamps the scroll
   // offset and may pick a different current page. Retain the requested
@@ -1079,12 +1080,22 @@ struct PDFNoteHit {
       layer.addSublayer(pageSeparatorLayer)
     }
     let rects = horizontalPageDividerRects()
-    let path = CGMutablePath()
-    for rect in rects { path.addRect(rect) }
+    if let last = lastSeparatorState, last.frame == bounds, last.rects == rects {
+      return
+    }
+    lastSeparatorState = (bounds, rects)
+    let path: CGMutablePath?
+    if rects.isEmpty {
+      path = nil
+    } else {
+      let mutable = CGMutablePath()
+      for rect in rects { mutable.addRect(rect) }
+      path = mutable
+    }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     pageSeparatorLayer.frame = bounds
-    pageSeparatorLayer.path = rects.isEmpty ? nil : path
+    pageSeparatorLayer.path = path
     CATransaction.commit()
   }
 
@@ -1250,7 +1261,7 @@ extension PDFView {
   // During a map tap only their SwiftUI notification waits for the controls.
   private var presentingMapCard = false
   var page = 0 {
-    willSet { if !presentingMapCard { objectWillChange.send() } }
+    willSet { if !presentingMapCard, newValue != page { objectWillChange.send() } }
   }
   private(set) var trail = PDFPageTrail() {
     willSet { if !presentingMapCard { objectWillChange.send() } }
@@ -1351,6 +1362,7 @@ extension PDFView {
     let selection = view.currentSelection
     view.isRestoringPosition = true
     defer { view.isRestoringPosition = false }
+    if !presentingMapCard { objectWillChange.send() }
     view.displayMode = mode == .continuous ? .singlePageContinuous : .singlePage
     view.applySubtlePageSeparators()
     view.configureScrollView()

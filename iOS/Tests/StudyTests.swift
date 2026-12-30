@@ -140,6 +140,8 @@ final class StudyTests: XCTestCase {
     XCTAssertEqual(updates, 2)
     pages.page = 323
     XCTAssertEqual(updates, 3)
+    pages.page = 323
+    XCTAssertEqual(updates, 3, "A duplicate page callback should leave the split reader alone")
     XCTAssertEqual(selected, [first, next])
     pages.presentMapCard(first, on: position) { selected.append(first) }
     let deadline = ContinuousClock.now + .seconds(2)
