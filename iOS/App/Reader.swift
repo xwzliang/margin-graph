@@ -1,5 +1,6 @@
 import AVKit
 import Combine
+import Observation
 import PDFKit
 import SwiftUI
 import UIKit.UIGestureRecognizerSubclass
@@ -1257,11 +1258,22 @@ extension PDFView {
     }
   }
   @Published var book: Document?
+  @Observable fileprivate final class PageState {
+    var index = 0
+  }
+  private let pageState = PageState()
   // PDFKit, history and position saves need the new values synchronously.
-  // During a map tap only their SwiftUI notification waits for the controls.
+  // Page labels observe the index directly. During a map tap only the
+  // full notebook refresh waits for the controls.
   private var presentingMapCard = false
-  var page = 0 {
-    willSet { if !presentingMapCard, newValue != page { objectWillChange.send() } }
+  var page: Int {
+    get { pageState.index }
+    set { setPage(newValue, broadcast: true) }
+  }
+  private func setPage(_ newValue: Int, broadcast: Bool) {
+    guard newValue != pageState.index else { return }
+    if broadcast && !presentingMapCard { objectWillChange.send() }
+    pageState.index = newValue
   }
   private(set) var trail = PDFPageTrail() {
     willSet { if !presentingMapCard { objectWillChange.send() } }
@@ -1281,13 +1293,15 @@ extension PDFView {
 
   var reduceMotion = false
 
-  func syncVisiblePage() {
-    guard !view.isSmoothScrolling,
-          let pdf = view.document, let p = view.liveReadingPage,
-          p.document === pdf, book != nil else { return }
+  // A valid page notification can also require saving the viewport
+  // even when the offset observer has already updated the page index.
+  @discardableResult func syncVisiblePage() -> Bool {
+    guard let pdf = view.document, let p = view.liveReadingPage,
+          p.document === pdf, book != nil else { return false }
     let index = pdf.index(for: p)
-    guard index != NSNotFound, index < pdf.pageCount, page != index else { return }
-    page = index
+    guard index != NSNotFound, index < pdf.pageCount else { return false }
+    if !view.isSmoothScrolling { setPage(index, broadcast: !notebookHistory) }
+    return true
   }
   private var positionSave: Task<Void, Never>?
 
@@ -1383,7 +1397,10 @@ extension PDFView {
   init(notebookHistory: Bool = false) {
     self.notebookHistory = notebookHistory
     view.didRestorePage = { [weak self] index in self?.page = index }
-    view.onScrollOffsetChange = { [weak self] in self?.syncVisiblePage() }
+    view.onScrollOffsetChange = { [weak self] in
+      guard let self, !self.view.isSmoothScrolling else { return }
+      self.syncVisiblePage()
+    }
     view.autoScales = true
     view.displayMode = .singlePageContinuous
     view.displayDirection = .vertical
@@ -1944,6 +1961,13 @@ extension PDFView {
     if card.startPage != card.endPage { card.excerptSegments = card.effectiveSegments }
     return card
   }
+}
+
+// Keep Observation tracking for live page changes off Reader and NotebookWorkspace.
+private struct ObservedPageView<Content: View>: View {
+  let pages: Pages
+  @ViewBuilder let content: (Int) -> Content
+  var body: some View { content(pages.page) }
 }
 
 // Keep every document toolbar touch target large enough to tap comfortably.
@@ -3078,12 +3102,7 @@ struct Reader: View {
     .onReceive(pages.pageChanges) { _ in
       // Resolve the current page at delivery. A queued notification can
       // belong to a previous page, tab or an intermediate split layout.
-      pages.syncVisiblePage()
-      guard let pdf = pages.view.document, let p = pages.view.readingPage,
-            p.document === pdf, pages.book != nil else { return }
-      let index = pdf.index(for: p)
-      guard index < pdf.pageCount else { return }
-      if pages.page != index { pages.page = index }
+      guard pages.syncVisiblePage() else { return }
       pages.prepareDestinations(on: mapPosition)
       pages.schedulePositionSave(savePosition)
     }
@@ -3468,15 +3487,17 @@ struct Reader: View {
   }
 
   private func pageStep(forward: Bool, count: Int) -> some View {
-    Button {
-      closeMenu()
-      pages.go(pages.page + (forward ? 1 : -1))
-    } label: {
-      Image(systemName: forward ? "chevron.right" : "chevron.left")
-        .frame(width: 44, height: 44).contentShape(Rectangle())
-    }.buttonStyle(.plain)
-      .accessibilityLabel(forward ? "Next page" : "Previous page")
-      .disabled(forward ? pages.page + 1 >= count : pages.page == 0)
+    ObservedPageView(pages: pages) { page in
+      Button {
+        closeMenu()
+        pages.go(pages.page + (forward ? 1 : -1))
+      } label: {
+        Image(systemName: forward ? "chevron.right" : "chevron.left")
+          .frame(width: 44, height: 44).contentShape(Rectangle())
+      }.buttonStyle(.plain)
+        .accessibilityLabel(forward ? "Next page" : "Previous page")
+        .disabled(forward ? page + 1 >= count : page == 0)
+    }
   }
 
   @ViewBuilder private var documentItems: some View {
@@ -3780,7 +3801,6 @@ struct Reader: View {
         }
       }.padding(6).font(.subheadline)
     } else if case .readingTools(let includesFind) = paneMenu {
-      let bookmarked = savedPages.contains(pages.page)
       let reflow = pages.book.map(store.library.canReflow) == true
       VStack(alignment: .leading, spacing: 2) {
         if includesFind {
@@ -3791,10 +3811,14 @@ struct Reader: View {
         }
         toolMenuRow("Table of contents", systemImage: "list.bullet.rectangle",
                     closesMenu: false, action: openContents)
-        toolMenuRow(bookmarked ? "Remove bookmark" : "Add bookmark",
-                    systemImage: bookmarked ? "bookmark.fill" : "bookmark",
-                    selected: bookmarked) {
-          setBookmark(pages.page, !bookmarked)
+        ObservedPageView(pages: pages) { page in
+          let bookmarked = savedPages.contains(page)
+          toolMenuRow(bookmarked ? "Remove bookmark" : "Add bookmark",
+                      systemImage: bookmarked ? "bookmark.fill" : "bookmark",
+                      selected: bookmarked) {
+            let current = pages.page
+            setBookmark(current, !savedPages.contains(current))
+          }
         }
         toolMenuRow(savedPages.isEmpty ? "Bookmarks" : "Bookmarks (\(savedPages.count))",
                     systemImage: "book", closesMenu: false,
@@ -3993,27 +4017,31 @@ struct Reader: View {
                 }
               }.id(book.id)
             } else if menuAnchor == .bookmarks, let pdf = pages.view.document {
-              PDFBookmarksPanel(pages: savedPages, current: pages.page, document: pdf, listHeight: listHeight,
-                                jump: { page in
-                closeMenu()
-                if !layout.both && layout.current != "Read" { revealSource += 1 }
-                pages.go(page)
-              }, toggle: setBookmark, remove: { setBookmark($0, false) }, removeAll: {
-                store.run {
-                  try db.deleteAllBookmarks(for: book.md5)
-                  savedPages = []
-                }
-              })
-            } else if let pdf = pages.view.document {
-              TableOfContentsPopoverView(items: outline, currentPageIndex: pages.page,
-                cards: cards.filter { Database.bookHashesMatch($0.bookMD5 ?? "", book.md5) },
-                totalPageCount: pdf.pageCount, listHeight: min(380, max(44, space - 112)),
-                pageTopY: contentsTopY) { item in
-                  guard let destination = item.destination(in: pdf) else { return }
+              ObservedPageView(pages: pages) { page in
+                PDFBookmarksPanel(pages: savedPages, current: page, document: pdf, listHeight: listHeight,
+                                  jump: { destination in
                   closeMenu()
                   if !layout.both && layout.current != "Read" { revealSource += 1 }
-                  pages.go(to: destination)
-                }
+                  pages.go(destination)
+                }, toggle: setBookmark, remove: { setBookmark($0, false) }, removeAll: {
+                  store.run {
+                    try db.deleteAllBookmarks(for: book.md5)
+                    savedPages = []
+                  }
+                })
+              }
+            } else if let pdf = pages.view.document {
+              ObservedPageView(pages: pages) { page in
+                TableOfContentsPopoverView(items: outline, currentPageIndex: page,
+                  cards: cards.filter { Database.bookHashesMatch($0.bookMD5 ?? "", book.md5) },
+                  totalPageCount: pdf.pageCount, listHeight: min(380, max(44, space - 112)),
+                  pageTopY: contentsTopY) { item in
+                    guard let destination = item.destination(in: pdf) else { return }
+                    closeMenu()
+                    if !layout.both && layout.current != "Read" { revealSource += 1 }
+                    pages.go(to: destination)
+                  }
+              }
             }
           }
           .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal)
@@ -4272,11 +4300,14 @@ struct Reader: View {
           }
           PaneTool(title: "Bibliography", icon: MarginNoteTheme.Toolbar.bibliographyIcon,
                    width: tools.utility, style: .bibliography) { bibliographyDocument = pages.book }
-          let bookmarked = savedPages.contains(pages.page)
-          PaneTool(title: bookmarked ? "Remove bookmark" : "Add bookmark",
-                   icon: bookmarked ? "bookmark.fill" : "bookmark", width: tools.bookmark,
-                   style: .bookmark, selected: bookmarked) {
-            setBookmark(pages.page, !bookmarked)
+          ObservedPageView(pages: pages) { page in
+            let bookmarked = savedPages.contains(page)
+            PaneTool(title: bookmarked ? "Remove bookmark" : "Add bookmark",
+                     icon: bookmarked ? "bookmark.fill" : "bookmark", width: tools.bookmark,
+                     style: .bookmark, selected: bookmarked) {
+              let current = pages.page
+              setBookmark(current, !savedPages.contains(current))
+            }
           }.padding(.leading, tools.beforeBookmark)
           PaneTool(title: "Open bookmarks", icon: "chevron.down", width: tools.disclosure, style: .disclosure,
                    selected: paneMenu == .bookmarks, action: openBookmarks)
@@ -4406,7 +4437,8 @@ struct Reader: View {
     let reveal: Int
   }
 
-  @ViewBuilder private func tabLabel(_ book: Document, active: Bool, layout: DocumentTabLayout) -> some View {
+  @ViewBuilder private func tabLabel(_ book: Document, active: Bool, layout: DocumentTabLayout,
+                                     pdf: PDFDocument?, page: Int) -> some View {
     let label = DocumentTabLabel(format: DocumentFormatStyle(book.documentType), title: book.title,
                                  active: active, count: books.count, showsFormat: layout.showsFormat)
     if active, let player = pages.player {
@@ -4414,11 +4446,29 @@ struct Reader: View {
         label.showing(ReadingProgress(book, position: ReadingProgress.seconds(player.currentTime().seconds),
                                       total: ReadingProgress.seconds(pages.mediaDuration)))
       }
-    } else if active, let pdf = pages.view.document {
-      label.showing(ReadingProgress(book, position: pages.page, total: pdf.pageCount))
+    } else if let pdf {
+      label.showing(ReadingProgress(book, position: page, total: pdf.pageCount))
     } else {
       label.showing(ReadingProgress(book))
     }
+  }
+
+  private func tabButton(_ book: Document, active: Bool, layout: DocumentTabLayout,
+                         pdf: PDFDocument?, page: Int) -> some View {
+    Button {
+      if !active { show(book, continuingFind: true) }
+    } label: {
+      tabLabel(book, active: active, layout: layout, pdf: pdf, page: page)
+        .padding(.horizontal, layout.labelInset)
+        .frame(minWidth: 44, maxWidth: layout.labelLimit, minHeight: tabHeight)
+        .contentShape(Rectangle())
+    }.buttonStyle(.plain)
+      .accessibilityLabel("Document tab " + book.title)
+      .accessibilityValue(pdf.map { "\(page + 1) / \($0.pageCount)" } ?? "")
+      .accessibilityAddTraits(active ? .isSelected : [])
+      .accessibilityActions {
+        if pdf != nil { Button("Go to Page…") { jump = true } }
+      }
   }
 
   private func tabRow(_ layout: DocumentTabLayout) -> some View {
@@ -4432,20 +4482,13 @@ struct Reader: View {
             ForEach(books) { book in
               let active = pages.book?.id == book.id
               HStack(spacing: 0) {
-                Button {
-                  if !active { show(book, continuingFind: true) }
-                } label: {
-                  tabLabel(book, active: active, layout: layout)
-                    .padding(.horizontal, layout.labelInset)
-                    .frame(minWidth: 44, maxWidth: layout.labelLimit, minHeight: tabHeight)
-                    .contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                  .accessibilityLabel("Document tab " + book.title)
-                  .accessibilityValue(active && pages.view.document != nil ? "\(pages.page + 1) / \(pages.view.document?.pageCount ?? 0)" : "")
-                  .accessibilityAddTraits(active ? .isSelected : [])
-                  .accessibilityActions {
-                    if active && pages.view.document != nil { Button("Go to Page…") { jump = true } }
+                if active, let pdf = pages.view.document {
+                  ObservedPageView(pages: pages) { page in
+                    tabButton(book, active: true, layout: layout, pdf: pdf, page: page)
                   }
+                } else {
+                  tabButton(book, active: active, layout: layout, pdf: nil, page: 0)
+                }
                 if books.count > 1 {
                   tool("Close tab " + book.title, "xmark", height: tabHeight) { closing = book }
                     .font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)

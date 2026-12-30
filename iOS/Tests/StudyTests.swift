@@ -1,5 +1,6 @@
 import AVFoundation
 import CryptoKit
+import Observation
 import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -113,6 +114,47 @@ final class StudyTests: XCTestCase {
     XCTAssertTrue(field.isFirstResponder)
     field.insertText("\n")
     XCTAssertTrue(field.text.hasSuffix("#wiki\n"))
+  }
+
+  @MainActor func testLiveScrollPageUpdateUsesObservationWithoutNotebookBroadcast() async throws {
+    @MainActor final class Counter { var value = 0 }
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    for notebook in [true, false] {
+      let pages = Pages(notebookHistory: notebook)
+      let host = ReaderPDFHost(pages.view)
+      host.frame = CGRect(x: 0, y: 0, width: 375, height: 400)
+      host.layoutIfNeeded()
+      pages.show(book, library: library, cards: [])
+      pages.view.layoutDocumentView()
+      pages.view.layoutIfNeeded()
+      let scroll = try XCTUnwrap(pages.view.documentView?.enclosingScroll)
+      XCTAssertEqual(pages.page, 0)
+
+      var broadUpdates = 0
+      let observer = pages.objectWillChange.sink { broadUpdates += 1 }
+      defer { observer.cancel() }
+      let observed = Counter()
+      func watchNextChange() {
+        withObservationTracking { _ = pages.page } onChange: {
+          MainActor.assumeIsolated { observed.value += 1 }
+        }
+      }
+      watchNextChange()
+      scroll.contentOffset = CGPoint(x: 0, y: scroll.contentSize.height - scroll.bounds.height)
+      XCTAssertEqual(pages.page, 1)
+      XCTAssertEqual(observed.value, 1)
+      XCTAssertEqual(broadUpdates, notebook ? 0 : 1)
+
+      watchNextChange()
+      XCTAssertTrue(pages.syncVisiblePage())
+      XCTAssertEqual(observed.value, 1)
+      XCTAssertEqual(broadUpdates, notebook ? 0 : 1)
+      pages.go(0)
+      XCTAssertEqual(pages.page, 0)
+      XCTAssertEqual(observed.value, 2)
+      XCTAssertGreaterThan(broadUpdates, notebook ? 0 : 1)
+    }
   }
 
   @MainActor func testMapPresentationCoalescesPageUpdatesAndFinishesEachTapOnce() async throws {
