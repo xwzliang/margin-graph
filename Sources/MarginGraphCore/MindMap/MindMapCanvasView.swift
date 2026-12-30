@@ -624,37 +624,6 @@ public struct MindMapCanvasView: View {
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
             }
 
-            // Dedicated MindMap Card Floating Toolbar
-            TransientOverlay(presented: !selecting && activeToolbarOwner == .mindMap && draggingCardID == nil && selectedCardID != nil) {
-                if let selectedID = selectedCardID, let card = cardIndex[selectedID],
-                   let cardFrame = frames[card.id] {
-                    let scale = viewport.zoomScale
-                    let screen = CGRect(x: cardFrame.minX * scale + viewport.panOffset.x,
-                                        y: cardFrame.minY * scale + viewport.panOffset.y,
-                                        width: cardFrame.width * scale, height: (cardFrame.height + 28) * scale)
-                    let origin = MapCardToolbar.origin(card: screen, pane: proxy.size, top: 48)
-                    MapCardToolbar(color: card.colorIndex, availableWidth: MapCardToolbar.size(in: proxy.size).width) { action in
-                        switch action {
-                        case .sibling: onNewSibling?(card.id)
-                        case .child: onNewChild?(card.id)
-                        case .color(let index): onChangeColor?(card.id, index)
-                        case .link: linkEditorCard = card
-                        case .edit: onEditCard?(card)
-                        case .deck: onAddToDeck?(card)
-                        case .delete: onDeleteCard?(card.id)
-                        }
-                    }
-                        .id(card.id)
-                        .offset(x: origin.x, y: origin.y)
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                            NotebookDivider.FloatingToolbarOverlay.post(source: "mindMap", frame: frame, cornerRadius: 8)
-                        }
-                        .onDisappear {
-                            NotebookDivider.FloatingToolbarOverlay.post(source: "mindMap", frame: .null, cornerRadius: 8)
-                        }
-                }
-            }.zIndex(180)
-
             if !selecting {
                 Group {
                     if trail.isEmpty { mainMindMapHeader }
@@ -703,6 +672,39 @@ public struct MindMapCanvasView: View {
             .padding(.bottom, showMiniMap ? MapControlMetrics.overviewLift(width: proxy.size.width) : 0)
             .zIndex(150)
 
+        }
+        // Keep the floating card toolbar above zoom/mode controls, overview,
+        // scrollbars, and headers, while staying below open popovers/menus.
+        .overlay(alignment: .topLeading) {
+            TransientOverlay(presented: !selecting && activeToolbarOwner == .mindMap && draggingCardID == nil && selectedCardID != nil) {
+                if let selectedID = selectedCardID, let card = cardIndex[selectedID],
+                   let cardFrame = frames[card.id] {
+                    let scale = viewport.zoomScale
+                    let screen = CGRect(x: cardFrame.minX * scale + viewport.panOffset.x,
+                                        y: cardFrame.minY * scale + viewport.panOffset.y,
+                                        width: cardFrame.width * scale, height: (cardFrame.height + 28) * scale)
+                    let origin = MapCardToolbar.origin(card: screen, pane: proxy.size, top: 48)
+                    MapCardToolbar(color: card.colorIndex, availableWidth: MapCardToolbar.size(in: proxy.size).width) { action in
+                        switch action {
+                        case .sibling: onNewSibling?(card.id)
+                        case .child: onNewChild?(card.id)
+                        case .color(let index): onChangeColor?(card.id, index)
+                        case .link: linkEditorCard = card
+                        case .edit: onEditCard?(card)
+                        case .deck: onAddToDeck?(card)
+                        case .delete: onDeleteCard?(card.id)
+                        }
+                    }
+                        .id(card.id)
+                        .offset(x: origin.x, y: origin.y)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                            NotebookDivider.FloatingToolbarOverlay.post(source: "mindMap", frame: frame, cornerRadius: 8)
+                        }
+                        .onDisappear {
+                            NotebookDivider.FloatingToolbarOverlay.post(source: "mindMap", frame: .null, cornerRadius: 8)
+                        }
+                }
+            }
         }
         .overlay {
             TransientOverlay(presented: showingMapLayers || menuTarget != nil) {
