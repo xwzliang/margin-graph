@@ -116,12 +116,26 @@ public struct MarginNoteTheme {
     // PDF highlight annotations multiply against the page. Remove the
     // white component for the source-over touch overlay so it matches
     // the same paper color without washing out the letters underneath.
-    static let pdfDraftColor: Color = {
-        let white = min(draft.red, draft.green, draft.blue)
+    static func pdfMultiplyOverlayColor(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) -> Color {
+        let white = min(red, green, blue)
         let ink = 1 - white
-        return Color(.sRGB, red: (draft.red - white) / ink, green: (draft.green - white) / ink,
-                     blue: (draft.blue - white) / ink, opacity: draft.alpha * ink)
-    }()
+        guard ink > 0.0001 else { return .clear }
+        return Color(.sRGB, red: (red - white) / ink, green: (green - white) / ink,
+                     blue: (blue - white) / ink, opacity: alpha * ink)
+    }
+
+    static func pdfHighlightOverlayUIColor(for base: UIColor, alpha: CGFloat = 0.65) -> UIColor {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        let light = base.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))
+        guard light.getRed(&r, green: &g, blue: &b, alpha: &a) else {
+            return base.withAlphaComponent(alpha)
+        }
+        return UIColor(pdfMultiplyOverlayColor(red: r, green: g, blue: b, alpha: alpha * a))
+    }
+
+    static let pdfDraftColor: Color = pdfMultiplyOverlayColor(
+        red: draft.red, green: draft.green, blue: draft.blue, alpha: draft.alpha
+    )
     #endif
     public static let cardEditingBoxBackground = adaptive(0xEFEFEF, 0x383633)
 

@@ -178,6 +178,8 @@ struct HighlightResize {
   }
   private(set) var target: Target?
   var hasPreview: Bool { preview.path != nil }
+  var previewFillColor: CGColor? { preview.fillColor }
+  var hiddenAnnotationCount: Int { hiddenAnnotations.count }
   weak var selectionBar: PDFSelectionBar?
   var save: ((HighlightResize) -> Void)?
   private final class Knob: UIView {
@@ -201,6 +203,7 @@ struct HighlightResize {
   private var displayLink: CADisplayLink?
   private var lastPoint: CGPoint?
   private var lastDragSelection: PDFSelection?
+  private var hiddenAnnotations: [(page: PDFPage, annotation: PDFAnnotation)] = []
 
   init(pdf: PDFView) {
     self.pdf = pdf
@@ -376,11 +379,7 @@ struct HighlightResize {
       offset = CGPoint(x: initialFinger.x - base.x, y: initialFinger.y - base.y)
       verticalDotGrabOffset = initialFinger.y - dotCenter.y
       moving = knob
-      if case .draft(let lines) = target {
-        // Take over the draft highlight before clearing PDFSelectionBar's tint
-        // so overlapping translucent layers never darken the selection.
-        setPreviewPath(for: lines, in: doc)
-      }
+      beginPreview(for: target, in: doc)
       selectionBar?.setAdjustingSelection(true)
       let link = CADisplayLink(target: self, selector: #selector(tick))
       link.preferredFramesPerSecond = 30
@@ -424,6 +423,51 @@ struct HighlightResize {
       }
     }
     updatePreview()
+  }
+
+  func beginPreview(for target: Target, in doc: PDFDocument) {
+    // Take over the highlight with a single preview layer in the matching color
+    // so shrinking or expanding never double-blends or shows draft blue over saved colors.
+    switch target {
+    case .draft(let lines):
+      preview.fillColor = UIColor(MarginNoteTheme.pdfDraftColor).cgColor
+      setPreviewPath(for: lines, in: doc)
+    case .saved(let passage):
+      preview.fillColor = MarginNoteTheme.pdfHighlightOverlayUIColor(
+        for: palette(passage.card.colorIndex), alpha: 0.65
+      ).cgColor
+      setPreviewPath(for: passage.lines, in: doc)
+      hideAnnotations(for: passage, in: doc)
+    }
+  }
+
+  private func hideAnnotations(for passage: HighlightPassage, in doc: PDFDocument) {
+    restoreHiddenAnnotations()
+    let key = "MarginGraph-" + passage.card.id.uuidString
+    for pageIndex in Set(passage.lines.map(\.page)) {
+      guard let page = doc.page(at: pageIndex) else { continue }
+      let targetRects = passage.lines.filter { $0.page == pageIndex }.map(\.bounds)
+      let matches = page.annotations.filter { annotation in
+        guard annotation.contents == key else { return false }
+        let b = annotation.bounds
+        return targetRects.contains { r in
+          abs(b.minX - r.minX) < 2 && abs(b.minY - r.minY) < 2
+            && abs(b.width - r.width) < 4 && abs(b.height - r.height) < 4
+        }
+      }
+      for annotation in matches {
+        page.removeAnnotation(annotation)
+        hiddenAnnotations.append((page, annotation))
+      }
+    }
+  }
+
+  private func restoreHiddenAnnotations() {
+    guard !hiddenAnnotations.isEmpty else { return }
+    for (page, annotation) in hiddenAnnotations {
+      page.addAnnotation(annotation)
+    }
+    hiddenAnnotations.removeAll()
   }
 
   private func setPreviewPath(for lines: [HighlightRect], in doc: PDFDocument) {
@@ -496,9 +540,12 @@ struct HighlightResize {
     return lastDragSelection
   }
 
+  func endPreviewForTesting() { finish() }
+
   private func finish() {
     displayLink?.invalidate()
     displayLink = nil
+    restoreHiddenAnnotations()
     if moving != nil { selectionBar?.setAdjustingSelection(false) }
     moving = nil
     engagedVertical = false
@@ -507,7 +554,10 @@ struct HighlightResize {
     startBase = .zero
     lastPoint = nil
     lastDragSelection = nil
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
     preview.path = nil
+    CATransaction.commit()
     setNeedsLayout()
   }
 }

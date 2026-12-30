@@ -1101,6 +1101,58 @@ final class StudyTests: XCTestCase {
     XCTAssertTrue(host.selectionBar.hasTint)
   }
 
+  @MainActor func testSavedHighlightPreviewMatchesCardColorAndHidesOnlyDraggedPassage() throws {
+    let pages = Pages()
+    let view = pages.view
+    let pdf = try XCTUnwrap(PDFDocument(url: samplePDF()))
+    view.document = pdf
+    let host = ReaderPDFHost(view)
+    host.frame = CGRect(x: 0, y: 0, width: 420, height: 600)
+    host.layoutIfNeeded()
+
+    let firstSel = try XCTUnwrap(pdf.findString("Field notes", withOptions: []).first)
+    let secondSel = try XCTUnwrap(pdf.findString("Active recall", withOptions: []).first)
+    let firstLines = PDFHighlightResolver.lineRects(from: firstSel, document: pdf)
+    let secondLines = PDFHighlightResolver.lineRects(from: secondSel, document: pdf)
+    let seg1 = ExcerptSegment(text: "Field notes", rects: firstLines)
+    let seg2 = ExcerptSegment(text: "Active recall", rects: secondLines)
+    var card = NoteCard(topicId: UUID(), highlightText: "Field notes", colorIndex: 3, highlightRects: firstLines)
+    card.setPassages([seg1, seg2])
+
+    let key = "MarginGraph-" + card.id.uuidString
+    for rect in firstLines + secondLines {
+      let ann = PDFAnnotation(bounds: rect.bounds, forType: .highlight, withProperties: nil)
+      ann.contents = key
+      ann.color = palette(card.colorIndex).withAlphaComponent(0.65)
+      pdf.page(at: rect.page)?.addAnnotation(ann)
+    }
+
+    let firstPassage = try XCTUnwrap(HighlightPassage.passages(for: card, in: pdf).first)
+    let page0 = try XCTUnwrap(pdf.page(at: 0))
+    let page1 = try XCTUnwrap(pdf.page(at: 1))
+    let initialPage0Count = page0.annotations.filter { $0.contents == key }.count
+    let initialPage1Count = page1.annotations.filter { $0.contents == key }.count
+    XCTAssertEqual(initialPage0Count, firstLines.count)
+    XCTAssertEqual(initialPage1Count, secondLines.count)
+
+    host.handles.update(.saved(firstPassage))
+    host.handles.beginPreview(for: .saved(firstPassage), in: pdf)
+    XCTAssertTrue(host.handles.hasPreview)
+    XCTAssertEqual(host.handles.hiddenAnnotationCount, firstLines.count)
+    XCTAssertEqual(page0.annotations.filter { $0.contents == key }.count, 0)
+    // Sibling passage on page 1 must remain visible untouched.
+    XCTAssertEqual(page1.annotations.filter { $0.contents == key }.count, secondLines.count)
+    let expected = MarginNoteTheme.pdfHighlightOverlayUIColor(for: palette(card.colorIndex), alpha: 0.65).cgColor
+    XCTAssertEqual(host.handles.previewFillColor, expected)
+    XCTAssertNotEqual(host.handles.previewFillColor, UIColor(MarginNoteTheme.pdfDraftColor).cgColor)
+
+    host.handles.endPreviewForTesting()
+    XCTAssertFalse(host.handles.hasPreview)
+    XCTAssertEqual(host.handles.hiddenAnnotationCount, 0)
+    XCTAssertEqual(page0.annotations.filter { $0.contents == key }.count, initialPage0Count)
+    XCTAssertEqual(page1.annotations.filter { $0.contents == key }.count, initialPage1Count)
+  }
+
   @MainActor func testLiveScrollUpdatesPageImmediatelyAndKeepsScrollIndicatorFloating() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)
