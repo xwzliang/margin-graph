@@ -44,3 +44,27 @@ On iPhone and iPad, `testMotionMenuReopenZoomRetargetAndCardFollowUp` uses
 the isolated Field notes fixture. It checks menu containment and reopening,
 zoom reversal, immediate card selection, toolbar visibility and the linked
 PDF page. Use the retained split-view screenshot to check pane boundaries.
+
+## Continuous frame profiles
+
+Run the opt-in debug workload with a visible, unobscured window. Use
+the same display and window size for comparisons. Each phase moves
+3,000 points down and back over four seconds, first in the 564-card map,
+then in the 441-page PDF, then in both panes. The recorder keeps every
+callback in memory until the phase ends. The test checks actual travel
+so a stationary document cannot pass as a smooth run.
+
+On macOS the test opens a temporary split window using the app's map and
+PDF reader. It creates and removes its own PDF.
+
+```sh
+MARGINGRAPH_PROFILE=1 swift test --filter MotionProfileTests.testLargeSplitCadence
+python3 scripts/frame-cadence.py "$TMPDIR"mg-cadence-mac-*.csv
+```
+
+Each run replaces its platform's three CSV files. Save them separately
+before repeating. The report measures main-thread display-link cadence.
+A gap over 1.5 times the previous callback's requested interval signals a
+late callback. The step column measures only the synchronous scroll or
+pan update. Neither measure establishes when the GPU displayed a frame.
+Use a separate CPU sample for diagnosis and exclude it from time comparisons.

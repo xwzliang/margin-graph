@@ -5841,3 +5841,6 @@ Build the two macOS products separately via `bash scripts/build-mac-bundle.sh re
 - **Child map UI tests**
   - A fitted card can occupy a point that was empty before a layer switch. Double-tapping there can start inline editing of an existing card. Use the New card form for deterministic setup and verify that the active layer is selected.
   - The outline lists cards from the current layer. Keep that layer open and scope queries to the outline or canvas when the same title appears in both panes.
+- **Measuring continuous map and PDF scrolling**
+  - A fast open or click can hide missed frames during a pan. Profile the map, PDF and both together. Measure actual travel and record main-thread display-link intervals in memory. Export after each phase. Run CPU sampling and UI automation separately because they can introduce stalls of their own. Callback cadence alone cannot verify GPU presentation.
+  - A map pan changes the viewport while layer membership and fold visibility stay fixed. Rebuild the layer list and visible cards with the layout, then cull by viewport. Snapshot observed selection and drag state once per pass. On iOS, read the overscan region in the canvas content so buffering more rows does not invalidate the surrounding scroll controls.

@@ -33,6 +33,9 @@ public struct MindMapCanvasView: View {
     public var currentSearchMatchID: UUID?
     public var isSearchActive: Bool
     private let expandedOnMap: Set<UUID>
+    #if DEBUG
+    private var debugPanController: MindMapDebugPanController?
+    #endif
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var linkEditorCard: NoteCard?
@@ -40,6 +43,8 @@ public struct MindMapCanvasView: View {
     @State private var panStart: CGPoint?
     @State private var zoomStart: CGFloat?
     @State private var layerCards: [NoteCard] = []
+    @State private var visibleCards: [NoteCard] = []
+    @State private var layerAnchors: [NoteCard] = []
     @State private var cardIndex: [UUID: NoteCard] = [:]
     @State private var parentIDs = Set<UUID>()
     @State private var branchGeometry: [MindMapBranchGeometry] = []
@@ -217,7 +222,6 @@ public struct MindMapCanvasView: View {
             // Capture before any change handler consumes the binding. A saved
             // pan can arrive in the very update that requested a new center.
             let requestedCenter = cardIDToCenter
-            let visibleCards = layerCards.filter { layout.visibleCardIDs.contains($0.id) }
 
             canvasZStack(proxy: proxy, layout: layout, frames: frames, visibleCards: visibleCards)
                 .coordinateSpace(name: "MindMapCanvas")
@@ -332,6 +336,9 @@ public struct MindMapCanvasView: View {
                     viewport: $viewport
                 ))
                 .onAppear {
+                    #if DEBUG
+                    attachDebugPanController()
+                    #endif
                     if let target = cardIDToCenter ?? selectedCardID {
                         selectedMapLayerID = MindMapLayers.layer(for: target, cards: cards)
                     }
@@ -416,6 +423,10 @@ public struct MindMapCanvasView: View {
                     }
                 }
                 .onDisappear {
+                    #if DEBUG
+                    debugPanController?.applyPan = nil
+                    debugPanController?.readViewport = nil
+                    #endif
                     NSCursor.arrow.set()
                     NSApp.keyWindow?.resetCursorRects()
                     dragTargets = nil
@@ -776,28 +787,39 @@ public struct MindMapCanvasView: View {
             height: canvasSize.height / viewport.zoomScale
         ).insetBy(dx: -150, dy: -150)
 
+        let selectedID = selectedCardID
+        let draggingID = draggingCardID
+        let hoverID = hoverTargetCardID
+        let editingID = editingCardTitleID
+        let isSelecting = selecting
+        let focusedBranchID = branchID
+        let currentParentIDs = parentIDs
+        let currentPreviousFrames = previousFrames
         let culledCards = visibleCards.filter { card in
-            if card.id == selectedCardID || card.id == draggingCardID || card.id == hoverTargetCardID || card.id == editingCardTitleID { return true }
             guard let frame = frames[card.id] else { return false }
-            return frame.intersects(visibleCanvasRect)
+            if frame.intersects(visibleCanvasRect) { return true }
+            let id = card.id
+            return id == selectedID || id == draggingID || id == hoverID || id == editingID
         }
 
         let isSearching = isSearchActive && !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
         ForEach(culledCards, id: \.id) { card in
             if let frame = frames[card.id] {
-                let isCardSelected = !selecting && selectedCardID == card.id
-                let isTargeted = hoverTargetCardID == card.id
-                let isBeingDragged = draggingCardID == card.id
+                let isCardSelected = !isSelecting && selectedID == card.id
+                let isTargeted = hoverID == card.id
+                let isBeingDragged = draggingID == card.id
+                let isEditing = editingID == card.id
                 let extraHeight: CGFloat = isCardSelected ? 28 : 0
                 let isMatch = isSearching ? MindMapSearchMatcher.matches(card: card, query: searchQuery, scope: searchScope) : true
                 let isCurrentMatch = isSearching && (currentSearchMatchID == card.id)
+                let screenOrigin = viewport.canvasToScreen(frame.origin)
                 CardNodeView(
                     card: card,
                     isSelected: isCardSelected,
-                    hasChildren: parentIDs.contains(card.id),
+                    hasChildren: currentParentIDs.contains(card.id),
                     mediaStorage: mediaStorage,
-                    isEditingTitle: editingCardTitleID == card.id,
+                    isEditingTitle: isEditing,
                     onSelect: {
                         if editingCardTitleID != card.id {
                             editingCardTitleID = nil
@@ -850,29 +872,23 @@ public struct MindMapCanvasView: View {
                     }
                 }
                 .mapCardEmphasis(dragging: isBeingDragged, dimmed: isSearching && !isMatch)
-                .opacity((appearingOpacity < 0.999 && previousFrames[card.id] == nil) ? appearingOpacity : 1.0)
+                .opacity((appearingOpacity < 0.999 && currentPreviousFrames[card.id] == nil) ? appearingOpacity : 1.0)
                 .scaleEffect(viewport.zoomScale, anchor: .topLeading)
                 .frame(width: frame.width * viewport.zoomScale, height: (frame.height + extraHeight) * viewport.zoomScale, alignment: .topLeading)
-                .zIndex(isBeingDragged || editingCardTitleID == card.id ? 100 : (isCurrentMatch ? 90 : (isCardSelected ? 60 : (isTargeted ? 50 : 1))))
+                .zIndex(isBeingDragged || isEditing ? 100 : (isCurrentMatch ? 90 : (isCardSelected ? 60 : (isTargeted ? 50 : 1))))
                 .contentShape(RoundedRectangle(cornerRadius: 7 * viewport.zoomScale))
                 .gesture(
                     nodeDrag(card: card, initialFrame: staticFrames[card.id] ?? frame, staticFrames: staticFrames),
-                    including: editingCardTitleID == nil && branchID == nil ? .all : .subviews
+                    including: editingID == nil && focusedBranchID == nil ? .all : .subviews
                 )
-                .offset(
-                    x: viewport.canvasToScreen(frame.origin).x,
-                    y: viewport.canvasToScreen(frame.origin).y
-                )
+                .offset(x: screenOrigin.x, y: screenOrigin.y)
             }
         }
 
         // MarginNote 3 Branch Fold/Unfold circular toggle buttons
         ForEach(culledCards, id: \.id) { card in
-            if let frame = frames[card.id] {
-                let hasChildren = parentIDs.contains(card.id)
-                if hasChildren {
-                    branchFoldButton(card: card, frame: frame, viewport: viewport)
-                }
+            if let frame = frames[card.id], currentParentIDs.contains(card.id) {
+                branchFoldButton(card: card, frame: frame, viewport: viewport)
             }
         }
 
@@ -1018,7 +1034,9 @@ public struct MindMapCanvasView: View {
         anchorID: UUID? = nil,
         anchorCamera: CanvasViewport? = nil
     ) {
-        let layer = MindMapLayers.cards(in: selectedMapLayerID, all: cards)
+        let layerIndex = MindMapLayers.Index(cards)
+        layerAnchors = layerIndex.anchors
+        let layer = layerIndex.cards(in: selectedMapLayerID)
         let focus = MapFocus(branchID, in: layer, folded: branchFolds)
         trail = focus?.path ?? []
         layerCards = focus?.cards ?? layer
@@ -1029,6 +1047,7 @@ public struct MindMapCanvasView: View {
         // drag transactions still read the original cards in this layer.
         let displayed = branchID == nil ? OutlineHierarchy.expanding(expandedOnMap, in: layerCards) : layerCards
         layoutResult = TreeLayout.layout(cards: displayed)
+        visibleCards = layerCards.filter { layoutResult.visibleCardIDs.contains($0.id) }
         branchGeometry = MindMapBranchGeometry.build(cards: displayed, frames: layoutResult.frames, visible: layoutResult.visibleCardIDs)
         contentBounds = layoutResult.frames.values.reduce(CGRect.null) { $0.union($1) }
         rebuildReferenceCache()
@@ -1129,7 +1148,7 @@ public struct MindMapCanvasView: View {
 
     private var mainMindMapHeader: some View {
         Button { showingMapLayers.toggle() } label: {
-            MapLayerLabel(title: cards.first { $0.id == selectedMapLayerID }?.title ?? MapLayerLabel.mainTitle)
+            MapLayerLabel(title: selectedMapLayerID.flatMap { cardIndex[$0]?.title } ?? MapLayerLabel.mainTitle)
         }
         .buttonStyle(.plain)
     }
@@ -1137,7 +1156,7 @@ public struct MindMapCanvasView: View {
     private var layerChoices: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button(MapLayerLabel.mainTitle) { selectMapLayer(nil) }
-            ForEach(MindMapLayers.anchors(in: cards)) { anchor in
+            ForEach(layerAnchors) { anchor in
                 Button(anchor.title) { selectMapLayer(anchor.id) }
             }
             if let onNewTopic {
@@ -1276,8 +1295,9 @@ public struct MindMapCanvasView: View {
         // Transform the drawing context once, rather than copying every path.
         context.translateBy(x: viewport.panOffset.x, y: viewport.panOffset.y)
         context.scaleBy(x: viewport.zoomScale, y: viewport.zoomScale)
+        let draggingID = draggingCardID
         for resting in branchGeometry {
-            let moving = animating || draggingCardID == resting.sourceID || (draggingCardID != nil && draggingCardID == resting.targetID)
+            let moving = animating || (draggingID != nil && (draggingID == resting.sourceID || draggingID == resting.targetID))
             let branch = moving ? resting.moving(frames: frames) : resting
             guard branch.intersects(visibleRect) else { continue }
             let sourceMatch = isSearching && (cardIndex[branch.sourceID].map { MindMapSearchMatcher.matches(card: $0, query: searchQuery, scope: searchScope) } ?? false)
@@ -1289,7 +1309,7 @@ public struct MindMapCanvasView: View {
         // Geometry is independent of pan/zoom. Rebuild only incident links while dragging or animating.
         let references = cachedReferences
         for link in references where visible.contains(link.sourceCardId) && visible.contains(link.targetCardId) {
-            let moving = animating || draggingCardID == link.sourceCardId || draggingCardID == link.targetCardId
+            let moving = animating || (draggingID != nil && (draggingID == link.sourceCardId || draggingID == link.targetCardId))
             guard let geometry = moving
                 ? ReferenceLinkGeometry.make(link: link, links: references, frames: frames)
                 : referenceGeometry[link.id] else { continue }
@@ -1325,7 +1345,50 @@ public struct MindMapCanvasView: View {
         MindMapKeyboard.nextCardID(from: currentID, direction: direction, cards: cards,
                                    frames: frames, visibleCardIDs: visibleCardIDs)
     }
+
+    #if DEBUG
+    public func debugPanController(_ controller: MindMapDebugPanController) -> Self {
+        var copy = self
+        copy.debugPanController = controller
+        return copy
+    }
+
+    private func attachDebugPanController() {
+        guard let controller = debugPanController else { return }
+        let viewportState = _viewport
+        let presentationRef = presentation
+        let coastState = _coastTarget
+        let previousPanState = _previousPanOffset
+        controller.applyPan = { pan in
+            coastState.wrappedValue = nil
+            previousPanState.wrappedValue = nil
+            viewportState.wrappedValue.panOffset = pan
+        }
+        controller.readViewport = {
+            presentationRef.camera ?? viewportState.wrappedValue
+        }
+    }
+    #endif
 }
+
+#if DEBUG
+/// Test-only handle used by opt-in frame-cadence profiles to drive `viewport.panOffset` directly.
+@MainActor
+public final class MindMapDebugPanController {
+    fileprivate var applyPan: ((CGPoint) -> Void)?
+    fileprivate var readViewport: (() -> CanvasViewport)?
+
+    public init() {}
+
+    public var viewport: CanvasViewport? {
+        readViewport?()
+    }
+
+    public func setPanOffset(_ panOffset: CGPoint) {
+        applyPan?(panOffset)
+    }
+}
+#endif
 
 // Samples do not publish state. A gesture or second fold can take over at
 // the displayed location without invalidating the full notebook each frame.
