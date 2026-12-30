@@ -15,6 +15,9 @@ public final class PomodoroManager: ObservableObject {
     public static let durationMinutesKey = "MarginGraph.Pomodoro.DurationMinutes"
     public static let defaultDurationMinutes = 25
     public static let defaultSnoozeMinutes = 5
+    /// Minimum time spent locked, backgrounded, or inactive before returning
+    /// counts as a completed break and resets the reading timer.
+    public static let autoBreakResetSeconds: TimeInterval = 5 * 60
     public static let durationRange: ClosedRange<Int> = 1...120
     public static let presetDurations: [Int] = [15, 25, 45, 60]
 
@@ -33,6 +36,7 @@ public final class PomodoroManager: ObservableObject {
                 isOnBreak = false
                 isSnoozed = false
                 elapsedSeconds = 0
+                inactiveSinceDate = nil
                 activeTargetSeconds = defaultTargetSeconds
                 stopTimer()
             } else {
@@ -72,7 +76,9 @@ public final class PomodoroManager: ObservableObject {
     private let autoScheduleTimer: Bool
     private var activeTargetSeconds: TimeInterval
     private var debugTargetSecondsOverride: TimeInterval?
+    private var debugAutoBreakResetSecondsOverride: TimeInterval?
     private var lastTickDate: Date?
+    private var inactiveSinceDate: Date?
     nonisolated(unsafe) private var timer: Timer?
     nonisolated(unsafe) private var appLifecycleObservers: [NSObjectProtocol] = []
 
@@ -106,22 +112,26 @@ public final class PomodoroManager: ObservableObject {
         self.activeTargetSeconds = TimeInterval(resolvedDuration * 60)
 
         #if DEBUG
-        if Self.allowsDebugTestOverrides,
-           let idx = CommandLine.arguments.firstIndex(of: "-pomodoroTestSeconds"),
-           idx + 1 < CommandLine.arguments.count,
-           let seconds = TimeInterval(CommandLine.arguments[idx + 1]),
-           seconds > 0 {
-            self.debugTargetSecondsOverride = seconds
-            self.activeTargetSeconds = seconds
+        if Self.allowsDebugTestOverrides {
+            if let idx = CommandLine.arguments.firstIndex(of: "-pomodoroTestSeconds"),
+               idx + 1 < CommandLine.arguments.count,
+               let seconds = TimeInterval(CommandLine.arguments[idx + 1]),
+               seconds > 0 {
+                self.debugTargetSecondsOverride = seconds
+                self.activeTargetSeconds = seconds
+            }
+            if let idx = CommandLine.arguments.firstIndex(of: "-pomodoroTestAutoBreakSeconds"),
+               idx + 1 < CommandLine.arguments.count,
+               let seconds = TimeInterval(CommandLine.arguments[idx + 1]),
+               seconds > 0 {
+                self.debugAutoBreakResetSecondsOverride = seconds
+            }
         }
         #endif
 
-        #if os(macOS)
         if observeSystemLifecycle {
-            self.isAppActive = NSApp?.isActive ?? true
-            installMacLifecycleObservers()
+            installSystemLifecycleObservers()
         }
-        #endif
     }
 
     deinit {
@@ -147,6 +157,10 @@ public final class PomodoroManager: ObservableObject {
 
     private var defaultTargetSeconds: TimeInterval {
         debugTargetSecondsOverride ?? TimeInterval(durationMinutes * 60)
+    }
+
+    private var effectiveAutoBreakResetSeconds: TimeInterval {
+        debugAutoBreakResetSecondsOverride ?? Self.autoBreakResetSeconds
     }
 
     public var isReading: Bool {
@@ -231,6 +245,15 @@ public final class PomodoroManager: ObservableObject {
         guard isAppActive != active else { return }
         if !active {
             flushElapsedSinceLastTick()
+            if inactiveSinceDate == nil {
+                inactiveSinceDate = nowProvider()
+            }
+        } else if let inactiveSince = inactiveSinceDate {
+            let awayDuration = nowProvider().timeIntervalSince(inactiveSince)
+            inactiveSinceDate = nil
+            if awayDuration >= effectiveAutoBreakResetSeconds && !isOnBreak {
+                resetForCompletedAutoBreak()
+            }
         }
         isAppActive = active
         updateTimerState()
@@ -252,6 +275,7 @@ public final class PomodoroManager: ObservableObject {
         isBreakReminderPresented = true
         isSnoozed = false
         elapsedSeconds = 0
+        inactiveSinceDate = nil
         activeTargetSeconds = defaultTargetSeconds
         stopTimer()
     }
@@ -261,6 +285,7 @@ public final class PomodoroManager: ObservableObject {
         isBreakReminderPresented = false
         isSnoozed = false
         elapsedSeconds = 0
+        inactiveSinceDate = nil
         activeTargetSeconds = defaultTargetSeconds
         lastTickDate = nil
         updateTimerState()
@@ -272,6 +297,7 @@ public final class PomodoroManager: ObservableObject {
         isBreakReminderPresented = false
         isSnoozed = true
         elapsedSeconds = 0
+        inactiveSinceDate = nil
         activeTargetSeconds = TimeInterval(clamped * 60)
         lastTickDate = isCountingDown ? nowProvider() : nil
         updateTimerState()
@@ -282,6 +308,7 @@ public final class PomodoroManager: ObservableObject {
         isBreakReminderPresented = false
         isSnoozed = false
         elapsedSeconds = 0
+        inactiveSinceDate = nil
         activeTargetSeconds = defaultTargetSeconds
         lastTickDate = isCountingDown ? nowProvider() : nil
         updateTimerState()
@@ -315,6 +342,14 @@ public final class PomodoroManager: ObservableObject {
     }
 
     // MARK: - Internal
+
+    private func resetForCompletedAutoBreak() {
+        isBreakReminderPresented = false
+        isSnoozed = false
+        elapsedSeconds = 0
+        activeTargetSeconds = defaultTargetSeconds
+        lastTickDate = nil
+    }
 
     private func triggerBreakReminder() {
         stopTimer()
@@ -367,6 +402,21 @@ public final class PomodoroManager: ObservableObject {
         lastTickDate = nil
     }
 
+    private func installSystemLifecycleObservers() {
+        guard appLifecycleObservers.isEmpty else { return }
+        #if os(macOS)
+        isAppActive = NSApp?.isActive ?? true
+        installMacLifecycleObservers()
+        #elseif canImport(UIKit)
+        isAppActive = UIApplication.shared.applicationState == .active
+        if !isAppActive {
+            inactiveSinceDate = nowProvider()
+        }
+        installUIKitLifecycleObservers()
+        #endif
+        updateTimerState()
+    }
+
     #if os(macOS)
     private func installMacLifecycleObservers() {
         let center = NotificationCenter.default
@@ -390,19 +440,55 @@ public final class PomodoroManager: ObservableObject {
         }
         appLifecycleObservers = [became, resigned]
     }
+    #elseif canImport(UIKit)
+    private func installUIKitLifecycleObservers() {
+        let center = NotificationCenter.default
+        let deactivateNames: [Notification.Name] = [
+            UIApplication.willResignActiveNotification,
+            UIApplication.didEnterBackgroundNotification,
+            UIApplication.protectedDataWillBecomeUnavailableNotification
+        ]
+        var observers: [NSObjectProtocol] = deactivateNames.map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.setAppActive(false)
+                }
+            }
+        }
+        let becameActive = center.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.setAppActive(true)
+            }
+        }
+        // On passcode-locked devices, protected data can become available
+        // before the user returns to MarginGraph; only resume if active.
+        let unlocked = center.addObserver(
+            forName: UIApplication.protectedDataDidBecomeAvailableNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                if UIApplication.shared.applicationState == .active {
+                    self?.setAppActive(true)
+                }
+            }
+        }
+        observers.append(becameActive)
+        observers.append(unlocked)
+        appLifecycleObservers = observers
+    }
     #endif
 }
 
 // MARK: - App-Wide Shared Instance Wiring
 
 public extension PomodoroManager {
-    /// Installs system lifecycle observers once for the shared singleton on macOS.
+    /// Installs system lifecycle observers once for the shared singleton.
     func startObservingSystemLifecycle() {
-        #if os(macOS)
-        guard appLifecycleObservers.isEmpty else { return }
-        isAppActive = NSApp?.isActive ?? true
-        installMacLifecycleObservers()
-        updateTimerState()
-        #endif
+        installSystemLifecycleObservers()
     }
 }

@@ -257,4 +257,124 @@ final class PomodoroTests: XCTestCase {
             XCTAssertEqual(manager.formattedRemainingTime, "23:59")
         }
     }
+
+    func testAwayLessThanFiveMinutesResumesWithoutReset() {
+        withIsolatedDefaults { defaults in
+            var now = Date(timeIntervalSince1970: 1_000)
+            let manager = PomodoroManager(
+                defaults: defaults,
+                defaultEnabled: true,
+                now: { now },
+                autoScheduleTimer: false
+            )
+            manager.durationMinutes = 25
+            manager.beginReadingSession(id: UUID())
+            manager.advance(by: 600) // 10 minutes elapsed
+
+            // Lock / background for 4m59s (299s) -> must resume from 10:00 elapsed.
+            manager.setAppActive(false)
+            now = now.addingTimeInterval(299)
+            manager.setAppActive(true)
+
+            XCTAssertEqual(manager.elapsedSeconds, 600, accuracy: 0.001)
+            XCTAssertEqual(manager.remainingSeconds, 900, accuracy: 0.001)
+            XCTAssertTrue(manager.isCountingDown)
+        }
+    }
+
+    func testAwayFiveMinutesOrMoreResetsTimerAsBreak() {
+        withIsolatedDefaults { defaults in
+            var now = Date(timeIntervalSince1970: 1_000)
+            let manager = PomodoroManager(
+                defaults: defaults,
+                defaultEnabled: true,
+                now: { now },
+                autoScheduleTimer: false
+            )
+            manager.durationMinutes = 25
+            manager.beginReadingSession(id: UUID())
+            manager.advance(by: 600) // 10 minutes elapsed
+
+            // Lock / background for exactly 5 minutes (300s) -> reset timer.
+            manager.setAppActive(false)
+            now = now.addingTimeInterval(PomodoroManager.autoBreakResetSeconds)
+            manager.setAppActive(true)
+
+            XCTAssertEqual(manager.elapsedSeconds, 0, accuracy: 0.001)
+            XCTAssertEqual(manager.remainingSeconds, 1_500, accuracy: 0.001)
+            XCTAssertTrue(manager.isCountingDown)
+            XCTAssertFalse(manager.isBreakReminderPresented)
+            XCTAssertFalse(manager.isSnoozed)
+        }
+    }
+
+    func testAwayFiveMinutesDismissesStaleReminderAndClearsSnoozeButKeepsExplicitOnBreak() {
+        withIsolatedDefaults { defaults in
+            var now = Date(timeIntervalSince1970: 1_000)
+            let manager = PomodoroManager(
+                defaults: defaults,
+                defaultEnabled: true,
+                now: { now },
+                autoScheduleTimer: false
+            )
+            manager.durationMinutes = 1
+            manager.beginReadingSession(id: UUID())
+
+            // Stale "Time for a Break" reminder clears after 5 min away.
+            manager.advance(by: 60)
+            XCTAssertTrue(manager.isBreakReminderPresented)
+            XCTAssertFalse(manager.isOnBreak)
+            manager.setAppActive(false)
+            now = now.addingTimeInterval(300)
+            manager.setAppActive(true)
+            XCTAssertFalse(manager.isBreakReminderPresented)
+            XCTAssertEqual(manager.elapsedSeconds, 0, accuracy: 0.001)
+            XCTAssertEqual(manager.remainingSeconds, 60, accuracy: 0.001)
+
+            // Active snooze resets back to configured duration after 5 min away.
+            manager.advance(by: 60)
+            manager.snooze(minutes: 5)
+            XCTAssertTrue(manager.isSnoozed)
+            manager.advance(by: 120)
+            manager.setAppActive(false)
+            now = now.addingTimeInterval(300)
+            manager.setAppActive(true)
+            XCTAssertFalse(manager.isSnoozed)
+            XCTAssertEqual(manager.elapsedSeconds, 0, accuracy: 0.001)
+            XCTAssertEqual(manager.remainingSeconds, 60, accuracy: 0.001)
+
+            // Explicit "Take a Break" ("I'm Back") stays visible even after 5+ min away.
+            manager.advance(by: 60)
+            manager.takeBreak()
+            XCTAssertTrue(manager.isOnBreak)
+            manager.setAppActive(false)
+            now = now.addingTimeInterval(600)
+            manager.setAppActive(true)
+            XCTAssertTrue(manager.isOnBreak)
+            XCTAssertTrue(manager.isBreakReminderPresented)
+            XCTAssertFalse(manager.isCountingDown)
+        }
+    }
+
+    func testClockRollbackWhileInactiveDoesNotReset() {
+        withIsolatedDefaults { defaults in
+            var now = Date(timeIntervalSince1970: 5_000)
+            let manager = PomodoroManager(
+                defaults: defaults,
+                defaultEnabled: true,
+                now: { now },
+                autoScheduleTimer: false
+            )
+            manager.durationMinutes = 25
+            manager.beginReadingSession(id: UUID())
+            manager.advance(by: 300)
+
+            manager.setAppActive(false)
+            now = now.addingTimeInterval(-120)
+            manager.setAppActive(true)
+
+            XCTAssertEqual(manager.elapsedSeconds, 300, accuracy: 0.001)
+            XCTAssertTrue(manager.isCountingDown)
+        }
+    }
 }

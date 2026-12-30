@@ -73,6 +73,7 @@ struct MobileApp: App {
     Shelf(window: window).environmentObject(store)
       .persistentSystemOverlays(.hidden)
       .task {
+        PomodoroManager.shared.startObservingSystemLifecycle()
         if store.db == nil { store.start() }
         #if DEBUG
         if LibraryStorage.current.isolated, window == nil {

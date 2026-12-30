@@ -3308,6 +3308,7 @@ struct Reader: View {
     .environment(\.zettelSourceDocument, pages.book)
     .pomodoroBreakReminder(sessionID: pomodoroSessionID)
     .onAppear {
+      PomodoroManager.shared.startObservingSystemLifecycle()
       PomodoroManager.shared.setAppActive(scenePhase == .active)
       PomodoroManager.shared.beginReadingSession(id: pomodoroSessionID)
     }

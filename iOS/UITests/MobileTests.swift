@@ -15667,6 +15667,34 @@ extension MobileTests {
     XCTAssertTrue(takeBreakButton.waitForExistence(timeout: 10), app.debugDescription)
   }
 
+  func testPomodoroBackgroundAutoBreakReset() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-isolatedStudyTest", "-sampleShelfFolders", "-cloudPickerTest",
+      "-pomodoroTestSeconds", "4",
+      "-pomodoroTestAutoBreakSeconds", "2"
+    ]
+    app.launch()
+
+    let sampleBook = app.buttons["book-Field notes"].firstMatch
+    XCTAssertTrue(sampleBook.waitForExistence(timeout: 15), app.debugDescription)
+    sampleBook.tap()
+
+    let takeBreakButton = app.buttons["pomodoro.takeBreak"].firstMatch
+    XCTAssertTrue(takeBreakButton.waitForExistence(timeout: 10), app.debugDescription)
+
+    // Background longer than the auto-break threshold (simulating leaving/locking).
+    XCUIDevice.shared.press(.home)
+    Thread.sleep(forTimeInterval: 2.8)
+    app.activate()
+
+    // Stale reminder must be dismissed and timer must restart from full duration.
+    XCTAssertTrue(takeBreakButton.waitForNonExistence(timeout: 3), app.debugDescription)
+    XCTAssertTrue(takeBreakButton.waitForExistence(timeout: 10), app.debugDescription)
+  }
+
   func testMotionMenuReopenZoomRetargetAndCardFollowUp() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
