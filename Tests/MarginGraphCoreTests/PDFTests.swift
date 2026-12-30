@@ -3164,5 +3164,40 @@ final class PDFTests: XCTestCase {
         XCTAssertEqual(picked.x, stackedShort.maxX + 1.0, accuracy: 0.01)
         XCTAssertEqual(picked.y, stackedShort.midY, accuracy: 0.01)
     }
+
+    @MainActor
+    func testHideAndRestoreHighlightAnnotationsOnlyAffectsDraggedRects() throws {
+        let doc = PDFDocument()
+        let page = PDFPage()
+        page.setBounds(CGRect(x: 0, y: 0, width: 612, height: 792), for: .cropBox)
+        doc.insert(page, at: 0)
+
+        let dragged = HighlightRect(page: 0, x: 60, y: 500, width: 200, height: 16)
+        let sibling = HighlightRect(page: 0, x: 60, y: 400, width: 180, height: 16)
+        let draggedAnn = PDFHighlightResolver.createHighlightAnnotation(
+            bounds: CGRect(x: dragged.x, y: dragged.y, width: dragged.width, height: dragged.height),
+            color: NSColor.systemYellow.withAlphaComponent(0.65),
+            contents: "MarginGraph-card-highlight"
+        )
+        let siblingAnn = PDFHighlightResolver.createHighlightAnnotation(
+            bounds: CGRect(x: sibling.x, y: sibling.y, width: sibling.width, height: sibling.height),
+            color: NSColor.systemYellow.withAlphaComponent(0.65),
+            contents: "MarginGraph-card-highlight"
+        )
+        page.addAnnotation(draggedAnn)
+        page.addAnnotation(siblingAnn)
+
+        let view = InteractivePDFView()
+        view.document = doc
+
+        let hidden = view.hideHighlightAnnotations(matching: [dragged], in: doc)
+        XCTAssertEqual(hidden.count, 1)
+        XCTAssertFalse(page.annotations.contains(draggedAnn))
+        XCTAssertTrue(page.annotations.contains(siblingAnn))
+
+        view.restoreHighlightAnnotations(hidden)
+        XCTAssertTrue(page.annotations.contains(draggedAnn))
+        XCTAssertTrue(page.annotations.contains(siblingAnn))
+    }
 }
 

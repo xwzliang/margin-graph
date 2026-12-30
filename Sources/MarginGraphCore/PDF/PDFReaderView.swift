@@ -1628,6 +1628,8 @@ public final class InteractivePDFView: PDFView {
         var endPoint: CGPoint
         var grabOffset: CGPoint
         var latestSelection: PDFSelection?
+        var hiddenAnnotations: [(page: PDFPage, annotation: PDFAnnotation)] = []
+        var originalPending: PendingSelection? = nil
     }
     private var handleDrag: HandleDrag?
     private var lastHandleDragUpdateTime: TimeInterval = 0
@@ -2865,6 +2867,11 @@ public final class InteractivePDFView: PDFView {
     }
 
     func dismissSelectionAndToolbar() {
+        if let activeDrag = handleDrag {
+            restoreHighlightAnnotations(activeDrag.hiddenAnnotations)
+            selectionCursorOverlay?.clearLiveHighlight()
+            handleDrag = nil
+        }
         clearPendingSelection()
         clearBrackets()
         clearEmphasisSelectionHighlight()
@@ -3432,11 +3439,17 @@ public final class InteractivePDFView: PDFView {
         holdTracker = nil
 
         if let handleDrag {
+            var completed = false
             defer {
+                restoreHighlightAnnotations(handleDrag.hiddenAnnotations)
                 selectionCursorOverlay?.clearLiveHighlight()
                 clearLiveHighlight()
                 lastHandleDragUpdateTime = 0
                 self.handleDrag = nil
+                if !completed, handleDrag.cardID == nil, let original = handleDrag.originalPending {
+                    renderPendingHighlight(original)
+                }
+                setNeedsDisplay(bounds)
             }
             let currentView = convert(event.locationInWindow, from: nil)
             guard let currentPage = page(for: currentView, nearest: true) else { return }
@@ -3456,6 +3469,7 @@ public final class InteractivePDFView: PDFView {
 
             let rects = PDFHighlightResolver.lineRects(from: selection, document: document)
             guard !rects.isEmpty else { return }
+            completed = true
 
             let canonicalStart = endpoint(for: rects.first!, start: true)
             let canonicalEnd = endpoint(for: rects.last!, start: false)
@@ -3913,6 +3927,13 @@ public final class InteractivePDFView: PDFView {
                 let pickStart = (startTest.isHit && endTest.isHit) ? (startTest.distance <= endTest.distance) : startTest.isHit
                 let activePoint = pickStart ? pending.startPoint : pending.endPoint
                 let grabOffset = CGPoint(x: point.x - activePoint.x, y: point.y - activePoint.y)
+                // Hand the draft highlight over to the overlay immediately so
+                // .pending annotations never multiply beneath liveHighlightLayer.
+                ensureSelectionCursorOverlay()
+                selectionCursorOverlay?.setLiveHighlight(rects: pending.rects, color: MarginNoteTheme.pdfDraftColor)
+                clearPendingSelection()
+                clearSelection()
+                setNeedsDisplay(bounds)
                 handleDrag = HandleDrag(
                     cardID: nil,
                     segmentID: nil,
@@ -3922,7 +3943,8 @@ public final class InteractivePDFView: PDFView {
                     endPage: pending.endPage,
                     endPoint: pending.endPoint,
                     grabOffset: grabOffset,
-                    latestSelection: pending.selection
+                    latestSelection: pending.selection,
+                    originalPending: pending
                 )
                 return true
             }
@@ -3972,6 +3994,14 @@ public final class InteractivePDFView: PDFView {
             let pickStart = (startTest.isHit && endTest.isHit) ? (startTest.distance <= endTest.distance) : startTest.isHit
             let activePoint = pickStart ? startPoint : endPoint
             let grabOffset = CGPoint(x: point.x - activePoint.x, y: point.y - activePoint.y)
+            // Hide only the dragged passage's .base annotations while dragging so
+            // SelectionCursorOverlayView's multiply layer never darkens the highlight.
+            let accent = NSColor(MarginNoteTheme.cardColors(for: card.colorIndex).accent)
+            let hidden = hideHighlightAnnotations(matching: sortedRects, in: document)
+            ensureSelectionCursorOverlay()
+            selectionCursorOverlay?.setLiveHighlight(rects: sortedRects, color: accent.withAlphaComponent(0.65))
+            clearSelection()
+            setNeedsDisplay(bounds)
             handleDrag = HandleDrag(
                 cardID: card.id,
                 segmentID: segment?.id,
@@ -3981,11 +4011,41 @@ public final class InteractivePDFView: PDFView {
                 endPage: lastPage,
                 endPoint: endPoint,
                 grabOffset: grabOffset,
-                latestSelection: nil
+                latestSelection: nil,
+                hiddenAnnotations: hidden
             )
             return true
         }
         return false
+    }
+
+    func hideHighlightAnnotations(matching rects: [HighlightRect], in document: PDFDocument) -> [(page: PDFPage, annotation: PDFAnnotation)] {
+        var hidden: [(PDFPage, PDFAnnotation)] = []
+        for pageIndex in Set(rects.map(\.page)) {
+            guard let page = document.page(at: pageIndex) else { continue }
+            let targetRects = rects.filter { $0.page == pageIndex }.map {
+                CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height)
+            }
+            let matches = page.annotations.filter { annotation in
+                guard annotation.contents == "MarginGraph-card-highlight" else { return false }
+                let b = annotation.bounds
+                return targetRects.contains { r in
+                    abs(b.minX - r.minX) < 2 && abs(b.minY - r.minY) < 2
+                        && abs(b.width - r.width) < 4 && abs(b.height - r.height) < 4
+                }
+            }
+            for annotation in matches {
+                page.removeAnnotation(annotation)
+                hidden.append((page, annotation))
+            }
+        }
+        return hidden
+    }
+
+    func restoreHighlightAnnotations(_ hidden: [(page: PDFPage, annotation: PDFAnnotation)]) {
+        for (page, annotation) in hidden {
+            page.addAnnotation(annotation)
+        }
     }
 
     private func cardHitSegment(on page: PDFPage, at point: CGPoint) -> (card: NoteCard, segment: ExcerptSegment)? {
