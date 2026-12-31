@@ -1075,11 +1075,15 @@ actor CloudSync {
             if let base {
                 try projection?.retainLinkedImages(from: base.baseline, id: id, missing: missing)
             }
-            // Evicting or excluding a child locally must not remove its link from the cloud folder.
+                    // Evicting or excluding a child locally must not remove its link from the cloud folder.
             if let base, snapshot != nil {
                 for child in try base.baseline.values("include", as: CloudID.self)
                     where local[child] == nil && remote[child] != nil {
                     try projection?.set(child, "include." + child.id)
+                }
+                if id.kind == .bibliography {
+                    let existingTopics = try library.db.allTopicIDs()
+                    try Self.preserveDeferredStudyLinks(in: &projection, from: base.baseline, existingTopics: existingTopics)
                 }
             }
             guard let item = graph[id] else { throw CloudError.invalid("A selected item is missing. Stop syncing it or restore it first.") }
@@ -1195,7 +1199,10 @@ actor CloudSync {
         }
         try Task.checkCancellation()
         report("Applying changes…")
-        let updates = plans.filter { $0.local != $0.merged }
+        let existingTopicsBeforeApply = plans.contains(where: { $0.id.kind == .bibliography })
+            ? try library.db.allTopicIDs()
+            : Set<UUID>()
+        let updates = try plans.filter { try Self.hasApplicableUpdate($0, existingTopics: existingTopicsBeforeApply) }
         var observed: [CloudID: CloudRecord] = [:]
         var installed: [CloudID: [String: CloudFileStamp]] = [:]
         if !updates.isEmpty {
@@ -1230,6 +1237,10 @@ actor CloudSync {
                 if updates.contains(where: { $0.id.kind == .notebook && !$0.topicOnly || $0.id == .zettelVault }) {
                     try library.db.reconcileZettelLinkTargets()
                 }
+                if updates.contains(where: { $0.id.kind == .notebook && !$0.topicOnly }) {
+                    let topicsNow = try library.db.allTopicIDs()
+                    try reconcileDeferredStudyLinks(in: library, existingTopics: topicsNow, plans: plans)
+                }
                 // Reattach previously downloaded books when their cloud folder
                 // arrives later. A local move to a different folder wins here.
                 let newFolders = updates.filter { $0.id.kind == .folder && $0.local == nil }
@@ -1250,9 +1261,18 @@ actor CloudSync {
                 // Local projections may intentionally omit a parent that is
                 // cloud-only. Do not interpret that as a move on the next pass.
                 let catalog = try library.catalog(includeEmptyVault: processed.contains(.zettelVault))
+                let topicsAfterApply = updates.contains(where: { $0.id.kind == .bibliography })
+                    ? try library.db.allTopicIDs()
+                    : Set<UUID>()
                 for plan in updates {
                     guard let saved = try library.capture(plan.id, catalog: catalog, inTransaction: true) else { throw CloudError.changed }
-                    observed[plan.id] = saved.record
+                    if plan.id.kind == .bibliography {
+                        var record = saved.record
+                        try Self.preserveDeferredStudyLinks(in: &record, from: plan.merged, existingTopics: topicsAfterApply)
+                        observed[plan.id] = record
+                    } else {
+                        observed[plan.id] = saved.record
+                    }
                     installed[plan.id] = saved.stamps
                 }
             }
@@ -1300,6 +1320,68 @@ actor CloudSync {
         var writer = own[id] ?? published
         writer.marginNoteBackupID = key
         own[id] = writer
+    }
+
+    private static func preserveDeferredStudyLinks(
+        in record: inout CloudRecord?,
+        from source: CloudRecord,
+        existingTopics: Set<UUID>
+    ) throws {
+        guard var current = record else { return }
+        try preserveDeferredStudyLinks(in: &current, from: source, existingTopics: existingTopics)
+        record = current
+    }
+
+    private static func preserveDeferredStudyLinks(
+        in record: inout CloudRecord,
+        from source: CloudRecord,
+        existingTopics: Set<UUID>
+    ) throws {
+        for link in try source.values("refLink", as: CloudLibrary.StudyLink.self)
+            where !existingTopics.contains(link.topicID) {
+            try record.set(link, CloudLibrary.studyLinkKey(link.citationKey))
+        }
+    }
+
+    private static func hasApplicableUpdate(_ plan: Plan, existingTopics: Set<UUID>) throws -> Bool {
+        guard let local = plan.local else { return true }
+        guard plan.id.kind == .bibliography else { return local != plan.merged }
+        var filteredMerged = plan.merged
+        var filteredLocal = local
+        for key in filteredMerged.fields.keys where key.hasPrefix("refLink.") {
+            if let link: CloudLibrary.StudyLink = try? filteredMerged.read(key),
+               !existingTopics.contains(link.topicID) {
+                filteredMerged.fields.removeValue(forKey: key)
+            }
+        }
+        for key in filteredLocal.fields.keys where key.hasPrefix("refLink.") {
+            if let link: CloudLibrary.StudyLink = try? filteredLocal.read(key),
+               !existingTopics.contains(link.topicID) {
+                filteredLocal.fields.removeValue(forKey: key)
+            }
+        }
+        return filteredLocal != filteredMerged
+    }
+
+    private func reconcileDeferredStudyLinks(
+        in library: CloudLibrary,
+        existingTopics: Set<UUID>,
+        plans: [Plan] = []
+    ) throws {
+        let planned = Dictionary(uniqueKeysWithValues: plans.filter { $0.id.kind == .bibliography }.map { ($0.id, $0.merged) })
+        for (id, url) in state.references where library.isBibliographyFile(id, url: url) {
+            guard let source = try planned[id] ?? base(id)?.baseline else { continue }
+            let existingKeys = Set(try library.db.referenceStudyLinks(bibliography: url).map(\.citationKey))
+            for link in try source.values("refLink", as: CloudLibrary.StudyLink.self)
+                where existingTopics.contains(link.topicID) && !existingKeys.contains(link.citationKey) {
+                try library.db.saveReferenceStudyLink(
+                    .init(topicID: link.topicID, bookMD5: link.bookMD5),
+                    bibliography: url,
+                    key: link.citationKey,
+                    pinned: link.pinned
+                )
+            }
+        }
     }
 
     // MARK: - Delta Sync (Apache CouchDB 3 + Garage S3 + Local cloud_dirty Outbox)
@@ -1570,6 +1652,10 @@ actor CloudSync {
                     where local[child] == nil && remote[child] != nil {
                     try projection?.set(child, "include." + child.id)
                 }
+                if id.kind == .bibliography {
+                    let existingTopics = try library.db.allTopicIDs()
+                    try Self.preserveDeferredStudyLinks(in: &projection, from: base.baseline, existingTopics: existingTopics)
+                }
             }
             guard let item = graph[id] else {
                 throw CloudError.invalid("A selected item is missing. Stop syncing it or restore it first.")
@@ -1779,7 +1865,10 @@ actor CloudSync {
         total = completed
         try Task.checkCancellation()
         report("Applying changes…")
-        let updates = plans.filter { $0.local != $0.merged }
+        let existingTopicsBeforeApply = plans.contains(where: { $0.id.kind == .bibliography })
+            ? try library.db.allTopicIDs()
+            : Set<UUID>()
+        let updates = try plans.filter { try Self.hasApplicableUpdate($0, existingTopics: existingTopicsBeforeApply) }
         var observed: [CloudID: CloudRecord] = [:]
         var installed: [CloudID: [String: CloudFileStamp]] = [:]
         var nextDirtyCursor: Int64 = dirty.latestSeq
@@ -1817,6 +1906,10 @@ actor CloudSync {
                 if updates.contains(where: { $0.id.kind == .notebook && !$0.topicOnly || $0.id == .zettelVault }) {
                     try library.db.reconcileZettelLinkTargets()
                 }
+                if updates.contains(where: { $0.id.kind == .notebook && !$0.topicOnly }) {
+                    let topicsNow = try library.db.allTopicIDs()
+                    try reconcileDeferredStudyLinks(in: library, existingTopics: topicsNow, plans: plans)
+                }
                 let newFolders = updates.filter { $0.id.kind == .folder && $0.local == nil }
                 if !newFolders.isEmpty {
                     var destinations = [CloudID: UUID]()
@@ -1833,11 +1926,20 @@ actor CloudSync {
                     }
                 }
                 let catalog = try library.catalog(includeEmptyVault: processed.contains(.zettelVault))
+                let topicsAfterApply = updates.contains(where: { $0.id.kind == .bibliography })
+                    ? try library.db.allTopicIDs()
+                    : Set<UUID>()
                 for plan in updates {
                     guard let saved = try library.capture(plan.id, catalog: catalog, inTransaction: true) else {
                         throw CloudError.changed
                     }
-                    observed[plan.id] = saved.record
+                    if plan.id.kind == .bibliography {
+                        var record = saved.record
+                        try Self.preserveDeferredStudyLinks(in: &record, from: plan.merged, existingTopics: topicsAfterApply)
+                        observed[plan.id] = record
+                    } else {
+                        observed[plan.id] = saved.record
+                    }
                     installed[plan.id] = saved.stamps
                 }
                 let postApplySeq = try library.db.currentDirtySeq()

@@ -212,6 +212,35 @@ extension Database {
                 END;
                 """)
             }
+
+            let hasRefLinkTable = try withStatement("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reference_study_links'") { stmt in
+                sqlite3_step(stmt) == SQLITE_ROW
+            }
+            if hasRefLinkTable {
+                let hadRefLinkTrigger = try withStatement("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='mg_dirty_reflink_ai'") { stmt in
+                    sqlite3_step(stmt) == SQLITE_ROW
+                }
+                try execute("""
+                CREATE TRIGGER IF NOT EXISTS mg_dirty_reflink_ai AFTER INSERT ON reference_study_links BEGIN
+                    INSERT INTO cloud_dirty(kind, entity_key) VALUES ('bibliography_link', NEW.bibliography_path);
+                END;
+                CREATE TRIGGER IF NOT EXISTS mg_dirty_reflink_au AFTER UPDATE ON reference_study_links BEGIN
+                    INSERT INTO cloud_dirty(kind, entity_key) VALUES ('bibliography_link', NEW.bibliography_path);
+                    INSERT INTO cloud_dirty(kind, entity_key) SELECT 'bibliography_link', OLD.bibliography_path WHERE OLD.bibliography_path != NEW.bibliography_path;
+                END;
+                CREATE TRIGGER IF NOT EXISTS mg_dirty_reflink_ad AFTER DELETE ON reference_study_links BEGIN
+                    INSERT INTO cloud_dirty(kind, entity_key) VALUES ('bibliography_link', OLD.bibliography_path);
+                END;
+                """)
+                if !hadRefLinkTrigger {
+                    // One-time backfill on upgrade so links created before this trigger existed
+                    // are published on the very next delta sync without scanning on steady state.
+                    try execute("""
+                    INSERT INTO cloud_dirty(kind, entity_key)
+                    SELECT DISTINCT 'bibliography_link', bibliography_path FROM reference_study_links;
+                    """)
+                }
+            }
         }
         }
     }
@@ -264,6 +293,11 @@ extension Database {
                         if let uuid = UUID(uuidString: key) { snapshot.ids.insert(CloudID(.deck, uuid)) }
                     case "zettel":
                         snapshot.ids.insert(.zettelVault)
+                    case "bibliography_link":
+                        let filename = (key as NSString).lastPathComponent
+                        if !filename.isEmpty {
+                            snapshot.ids.insert(CloudID.bibliographyFile(filename))
+                        }
                     case "review_settings":
                         if key == "library" {
                             snapshot.fullScan = true

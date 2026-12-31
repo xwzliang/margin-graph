@@ -21,7 +21,67 @@ public struct ReferenceStudyCitation: Hashable, Sendable {
     }
 }
 
+public struct StoredReferenceStudyLink: Hashable, Sendable {
+    public var bibliographyPath: String
+    public var citationKey: String
+    public var topicID: UUID
+    public var bookMD5: String?
+    public var pinned: Bool
+
+    public init(bibliographyPath: String, citationKey: String, topicID: UUID, bookMD5: String? = nil, pinned: Bool = true) {
+        self.bibliographyPath = bibliographyPath
+        self.citationKey = citationKey
+        self.topicID = topicID
+        self.bookMD5 = bookMD5
+        self.pinned = pinned
+    }
+}
+
 public extension Database {
+    func allTopicIDs() throws -> Set<UUID> {
+        try withStatement("SELECT id FROM topics") { statement in
+            var ids = Set<UUID>()
+            while true {
+                switch sqlite3_step(statement) {
+                case SQLITE_ROW:
+                    if let raw = text(statement, 0), let id = UUID(uuidString: raw) { ids.insert(id) }
+                case SQLITE_DONE: return ids
+                default: throw DatabaseError.sqlite("Could not read topic IDs.")
+                }
+            }
+        }
+    }
+
+    func referenceStudyLinks(bibliography: URL? = nil) throws -> [StoredReferenceStudyLink] {
+        let sql = bibliography == nil
+            ? "SELECT bibliography_path, citation_key, topic_id, book_md5, pinned FROM reference_study_links ORDER BY bibliography_path, citation_key"
+            : "SELECT bibliography_path, citation_key, topic_id, book_md5, pinned FROM reference_study_links WHERE bibliography_path = ? ORDER BY citation_key"
+        return try withStatement(sql) { statement in
+            if let bibliography {
+                bind(bibliography.standardizedFileURL.path, to: 1, in: statement)
+            }
+            var links: [StoredReferenceStudyLink] = []
+            while true {
+                switch sqlite3_step(statement) {
+                case SQLITE_ROW:
+                    guard let path = text(statement, 0),
+                          let key = text(statement, 1),
+                          let rawTopic = text(statement, 2),
+                          let topicID = UUID(uuidString: rawTopic) else { continue }
+                    links.append(StoredReferenceStudyLink(
+                        bibliographyPath: path,
+                        citationKey: key,
+                        topicID: topicID,
+                        bookMD5: text(statement, 3),
+                        pinned: sqlite3_column_int(statement, 4) != 0
+                    ))
+                case SQLITE_DONE: return links
+                default: throw DatabaseError.sqlite("Could not read reference links.")
+                }
+            }
+        }
+    }
+
     func referenceStudyLink(bibliography: URL, key: String) throws -> ReferenceStudyLink? {
         try storedStudyLink(bibliography: bibliography, key: key)?.link
     }

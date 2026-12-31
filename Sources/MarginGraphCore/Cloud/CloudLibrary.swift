@@ -76,6 +76,7 @@ struct CloudLibrary: Sendable {
     var indexedDeckMembers: [UUID: Set<UUID>]?
     var indexedDeckReviews: [UUID: Date]?
     var indexedCitations: [CloudID: BibTeXEntry]?
+    var indexedStudyLinks: [String: [StoredReferenceStudyLink]]?
     var indexedMediaFiles: [String: URL]?
     #if os(macOS)
     var indexedSourcePathSidecars: Set<String>?
@@ -166,6 +167,9 @@ struct CloudLibrary: Sendable {
             }
         }
         copy.indexedCitations = citations
+        if let allLinks = try? db.referenceStudyLinks() {
+            copy.indexedStudyLinks = Dictionary(grouping: allLinks, by: \.bibliographyPath)
+        }
 
         var mediaFiles: [String: URL] = [:]
         if let items = try? FileManager.default.contentsOfDirectory(at: media, includingPropertiesForKeys: nil) {
@@ -499,6 +503,15 @@ struct CloudLibrary: Sendable {
                 try snapshot.record.set("file", "mode")
                 try snapshot.record.set(url.lastPathComponent, "filename")
                 try snapshot.attach(url, name: "bibfile", cached: cached)
+                let links = try indexedStudyLinks.map { $0[url.standardizedFileURL.path] ?? [] }
+                    ?? db.referenceStudyLinks(bibliography: url)
+                for link in links {
+                    try snapshot.record.set(
+                        StudyLink(citationKey: link.citationKey, topicID: link.topicID,
+                                  bookMD5: link.bookMD5, pinned: link.pinned),
+                        Self.studyLinkKey(link.citationKey)
+                    )
+                }
                 return snapshot
             }
             guard let row = try indexedCitations?[id] ?? entries(at: bibliography(id)).first(where: { CloudID.citation($0.key) == id }) else {
@@ -528,6 +541,16 @@ struct CloudLibrary: Sendable {
     }
 
     struct OrderedHash: Codable { let order: Int; let hash: String }
+    struct StudyLink: Codable, Equatable, Sendable {
+        let citationKey: String
+        let topicID: UUID
+        let bookMD5: String?
+        let pinned: Bool
+    }
+
+    static func studyLinkKey(_ citationKey: String) -> String {
+        "refLink." + Data(citationKey.utf8).cloudDigest
+    }
 
     static func checkName(_ name: String) throws {
         guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\0"),

@@ -93,6 +93,21 @@ extension CloudLibrary {
                 }
                 try bytes.write(to: url, options: .atomic)
                 BibTeXLibrary.invalidateCache(for: url)
+                let incomingLinks = try record.values("refLink", as: StudyLink.self)
+                let incomingKeys = Set(incomingLinks.map(\.citationKey))
+                let localTopics = try db.allTopicIDs()
+                let existingLinks = try db.referenceStudyLinks(bibliography: url)
+                for old in existingLinks where !incomingKeys.contains(old.citationKey) {
+                    try db.removeReferenceStudyLink(bibliography: url, key: old.citationKey)
+                }
+                for link in incomingLinks where localTopics.contains(link.topicID) {
+                    try db.saveReferenceStudyLink(
+                        .init(topicID: link.topicID, bookMD5: link.bookMD5),
+                        bibliography: url,
+                        key: link.citationKey,
+                        pinned: link.pinned
+                    )
+                }
                 return
             }
             let key: String = try record.read("key")

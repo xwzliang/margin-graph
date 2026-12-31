@@ -2558,4 +2558,96 @@ extension CloudSyncTests {
         let macLoaded = try BibTeXLibrary.load(refsURL)
         XCTAssertEqual(macLoaded.entries.first(where: { $0.key == "beta2024" })?.title, "Beta Book")
     }
+
+    func testWholeBibFileSyncsStudyLinksBothOrdersAndUpdates() async throws {
+        try await assertWholeBibFileStudyLinks(using: MemoryCloud())
+    }
+
+    func testWholeBibFileDeltaSyncsStudyLinksBothOrdersAndUpdates() async throws {
+        try await assertWholeBibFileStudyLinks(using: MemoryCouchS3())
+    }
+
+    private func assertWholeBibFileStudyLinks(using server: any CloudDAV) async throws {
+        let mac = try fixture()
+        let ipad = try fixture()
+
+        let bookA = try addBook("Art of Strategy", to: mac)
+        let topicA = Topic(title: bookA.title, bookMD5List: [bookA.md5])
+        try mac.db.insertTopic(topicA)
+
+        let bookB = try addBook("Thinking Fast and Slow", to: mac)
+        let topicB = Topic(title: bookB.title, bookMD5List: [bookB.md5])
+        try mac.db.insertTopic(topicB)
+
+        let refsURL = mac.storage.appendingPathComponent("refs.bib")
+        let bib = """
+        @book{Dixit_2010_ArtOfStrategy,
+            title = {Art of Strategy},
+            author = {Avinash K. Dixit},
+            year = {2010}
+        }
+
+        @book{Kahneman_2011_Thinking,
+            title = {Thinking, Fast and Slow},
+            author = {Daniel Kahneman},
+            year = {2011}
+        }
+        """
+        try bib.write(to: refsURL, atomically: true, encoding: .utf8)
+
+        let bookAID = CloudID.book(bookA)
+        let bookBID = CloudID.book(bookB)
+        let bibID = CloudID.bibliographyFile("refs.bib")
+
+        let macSync = try CloudSync(library: mac, transport: server)
+        let ipadSync = try CloudSync(library: ipad, transport: server)
+
+        // Sync bookA and bookB from Mac first, but download ONLY bookA on iPad.
+        try await macSync.select(bookAID)
+        try await macSync.select(bookBID)
+        _ = try await macSync.sync()
+
+        try await ipadSync.select(bookAID)
+        _ = try await ipadSync.sync()
+
+        // Create study links on Mac before uploading refs.bib (bookA is already on iPad, bookB is NOT).
+        try mac.db.saveReferenceStudyLink(.init(topicID: topicA.id, bookMD5: bookA.md5),
+                                          bibliography: refsURL, key: "Dixit_2010_ArtOfStrategy", pinned: true)
+        try mac.db.saveReferenceStudyLink(.init(topicID: topicB.id, bookMD5: bookB.md5),
+                                          bibliography: refsURL, key: "Kahneman_2011_Thinking", pinned: true)
+
+        try await macSync.select(bibID, file: refsURL)
+        _ = try await macSync.sync()
+
+        // iPad syncs refs.bib -> bookA link is immediately present; missing bookB does not fail.
+        _ = try await ipadSync.sync()
+        try await ipadSync.select(bibID)
+        _ = try await ipadSync.sync()
+        let ipadRefsURL = ipad.storage.appendingPathComponent("refs.bib")
+        let linkA = try ipad.db.referenceStudyLink(bibliography: ipadRefsURL, key: "Dixit_2010_ArtOfStrategy")
+        XCTAssertEqual(linkA, .init(topicID: topicA.id, bookMD5: bookA.md5))
+        let citationsA = try ipad.db.referenceStudyCitations(bookMD5: bookA.md5, topicID: topicA.id, includesNotebookLink: true)
+        XCTAssertEqual(citationsA.map(\.key), ["Dixit_2010_ArtOfStrategy"])
+        XCTAssertNil(try ipad.db.referenceStudyLink(bibliography: ipadRefsURL, key: "Kahneman_2011_Thinking"))
+
+        // Steady-state re-sync on iPad must NOT delete Mac's link to bookB.
+        _ = try await ipadSync.sync()
+        _ = try await macSync.sync()
+        XCTAssertEqual(try mac.db.referenceStudyLink(bibliography: refsURL, key: "Kahneman_2011_Thinking"),
+                       .init(topicID: topicB.id, bookMD5: bookB.md5))
+
+        // Downloading bookB later automatically reconciles its deferred study link from refs.bib.
+        try await ipadSync.select(bookBID)
+        _ = try await ipadSync.sync()
+        XCTAssertEqual(try ipad.db.referenceStudyLink(bibliography: ipadRefsURL, key: "Kahneman_2011_Thinking"),
+                       .init(topicID: topicB.id, bookMD5: bookB.md5))
+
+        // Removing a link on Mac without touching refs.bib on disk propagates to iPad.
+        try mac.db.removeReferenceStudyLink(bibliography: refsURL, key: "Dixit_2010_ArtOfStrategy")
+        _ = try await macSync.sync()
+        _ = try await ipadSync.sync()
+        XCTAssertNil(try ipad.db.referenceStudyLink(bibliography: ipadRefsURL, key: "Dixit_2010_ArtOfStrategy"))
+        XCTAssertEqual(try ipad.db.referenceStudyLink(bibliography: ipadRefsURL, key: "Kahneman_2011_Thinking"),
+                       .init(topicID: topicB.id, bookMD5: bookB.md5))
+    }
 }
