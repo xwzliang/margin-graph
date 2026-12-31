@@ -4934,7 +4934,9 @@ struct Reader: View {
       case .research: research(highlight.text)
       case .emphasize:
         let lines = PDFHighlightResolver.expandBlockRectsIfNeeded(highlight.lines, in: pdf)
-        if let edit = PassageEmphasisEdit(card: card, phrase: highlight.text, selection: lines, pdf: pdf, removing: false) {
+        let matched = ExcerptSegment.matchingEmphasisPhrase(for: highlight.text, in: card.emphasisList)
+        let targetPhrase = matched ?? highlight.text
+        if let edit = PassageEmphasisEdit(card: card, phrase: targetPhrase, selection: lines, pdf: pdf, removing: matched != nil) {
           saveEmphasis(edit)
         }
         (pages.view.superview as? ReaderPDFHost)?.selectionBar.dismissImmediately()

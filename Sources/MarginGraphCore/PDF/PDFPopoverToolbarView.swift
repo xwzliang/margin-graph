@@ -28,6 +28,7 @@ public struct PDFPopoverToolbarView: View {
     public var onDeleteEmphasis: () -> Void
     public var hasTargetCard: Bool
     public var isWithinTargetHighlight: Bool
+    public var isEmphasized: Bool
     public var maxWidth: CGFloat?
 
     public init(
@@ -51,6 +52,7 @@ public struct PDFPopoverToolbarView: View {
         onDeleteEmphasis: @escaping () -> Void = {},
         hasTargetCard: Bool = false,
         isWithinTargetHighlight: Bool = false,
+        isEmphasized: Bool = false,
         maxWidth: CGFloat? = nil
     ) {
         self.mode = mode
@@ -73,6 +75,7 @@ public struct PDFPopoverToolbarView: View {
         self.onDeleteEmphasis = onDeleteEmphasis
         self.hasTargetCard = hasTargetCard
         self.isWithinTargetHighlight = isWithinTargetHighlight
+        self.isEmphasized = isEmphasized
         self.maxWidth = maxWidth
     }
 
@@ -136,9 +139,11 @@ public struct PDFPopoverToolbarView: View {
             switch mode {
             case .create:
                 PDFSelectionCommands(hasTarget: hasTargetCard,
-                    canEmphasize: hasTargetCard && isWithinTargetHighlight, perform: perform)
+                    canEmphasize: hasTargetCard && isWithinTargetHighlight,
+                    isEmphasized: isEmphasized, perform: perform)
             case .edit(let color):
-                PDFSelectionCommands(hasTarget: true, canEmphasize: true, selectedColor: color, perform: perform)
+                PDFSelectionCommands(hasTarget: true, canEmphasize: true,
+                    isEmphasized: isEmphasized, selectedColor: color, perform: perform)
             case .emphasisSelection(let phrase):
                 PDFEmphasisCommands(phrase: phrase, lookUp: onLookUp, speak: onSpeak, research: onResearch, delete: onDeleteEmphasis)
             }

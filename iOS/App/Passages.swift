@@ -420,7 +420,7 @@ struct PassageEmphasisEdit: Identifiable, Equatable {
     let clean = ExcerptSegment.normalizedText(phrase)
     guard !selection.isEmpty else { return nil }
     func same(_ value: String) -> Bool {
-      ExcerptSegment.normalizedText(value).caseInsensitiveCompare(clean) == .orderedSame
+      ExcerptSegment.emphasisMatches(value, clean)
     }
     let original = PassageMarks(card)
     var marks = original
@@ -433,9 +433,13 @@ struct PassageEmphasisEdit: Identifiable, Equatable {
       let removed = selection + (clean.isEmpty ? [] : passage.lines(for: clean))
       phraseLines = PDFHighlightResolver.sortInReadingOrder(Array(Set(removed)))
       marks.phrases.removeAll(where: same)
-      let keep = marks.phrases.flatMap { passage.lines(for: $0) }
-      marks.rects.removeAll { rect in
-        removed.contains(where: { $0.matchesMark(rect) }) && !keep.contains(where: { $0.matchesMark(rect) })
+      if marks.phrases.isEmpty {
+        marks.rects = []
+      } else {
+        let keep = marks.phrases.flatMap { passage.lines(for: $0) }
+        marks.rects.removeAll { rect in
+          removed.contains(where: { $0.matchesMark(rect) }) && !keep.contains(where: { $0.matchesMark(rect) })
+        }
       }
     } else {
       phraseLines = selection

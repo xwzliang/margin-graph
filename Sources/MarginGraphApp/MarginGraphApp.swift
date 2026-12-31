@@ -3324,12 +3324,14 @@ final class AppModel: ObservableObject {
         var card = oldCard
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        if !card.emphasisList.contains(clean) {
+        if !card.emphasisList.contains(where: { ExcerptSegment.emphasisMatches($0, clean) }) {
             card.emphasisList.append(clean)
         }
         var resolvedRects = rects
         if resolvedRects.isEmpty, let path = activeDocument?.filePath, let doc = PDFDocument(url: URL(fileURLWithPath: path)) {
-            resolvedRects = PDFHighlightResolver.lineRects(forPhrase: clean, in: card, in: doc)
+            var lookupCard = card
+            lookupCard.emphasisRects = []
+            resolvedRects = PDFHighlightResolver.lineRects(forPhrase: clean, in: lookupCard, in: doc)
         }
         for r in resolvedRects {
             if !card.emphasisRects.contains(where: { $0.page == r.page && abs($0.y - r.y) < 1.0 && abs($0.x - r.x) < 2.0 && abs($0.width - r.width) < 2.0 }) {
@@ -3350,19 +3352,22 @@ final class AppModel: ObservableObject {
         guard let oldCard = try? database.getCard(id: cardID) else { return }
         var card = oldCard
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
-
-        card.emphasisList.removeAll { emp in
-            emp == clean ||
-            emp.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty } ==
-            clean.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
+        if !clean.isEmpty {
+            card.emphasisList.removeAll { ExcerptSegment.emphasisMatches($0, clean) }
+        } else if !rects.isEmpty && card.emphasisList.count <= 1 {
+            card.emphasisList.removeAll()
+        } else {
+            return
         }
 
-        let rectsToRemove = rects
-        if let path = activeDocument?.filePath, let doc = PDFDocument(url: URL(fileURLWithPath: path)) {
+        if card.emphasisList.isEmpty {
+            card.emphasisRects = []
+        } else if let path = activeDocument?.filePath, let doc = PDFDocument(url: URL(fileURLWithPath: path)) {
+            var lookupCard = card
+            lookupCard.emphasisRects = []
             var newEmpRects: [HighlightRect] = []
             for phrase in card.emphasisList {
-                let pRects = PDFHighlightResolver.lineRects(forPhrase: phrase, in: card, in: doc)
+                let pRects = PDFHighlightResolver.lineRects(forPhrase: phrase, in: lookupCard, in: doc)
                 for r in pRects {
                     if !newEmpRects.contains(where: { $0.page == r.page && abs($0.y - r.y) < 1.0 && abs($0.x - r.x) < 2.0 && abs($0.width - r.width) < 2.0 }) {
                         newEmpRects.append(r)
@@ -3370,9 +3375,9 @@ final class AppModel: ObservableObject {
                 }
             }
             card.emphasisRects = newEmpRects
-        } else if !rectsToRemove.isEmpty {
+        } else if !rects.isEmpty {
             card.emphasisRects.removeAll { emp in
-                rectsToRemove.contains { r in
+                rects.contains { r in
                     r.page == emp.page &&
                     abs(r.y - emp.y) < 2.0 &&
                     abs(r.x - emp.x) < 4.0

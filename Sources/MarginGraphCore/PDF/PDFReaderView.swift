@@ -1549,6 +1549,7 @@ public final class InteractivePDFView: PDFView {
         let isArrowFlipped: Bool
         let hasTargetCard: Bool
         let isWithinTargetHighlight: Bool
+        let isEmphasized: Bool
         let maxWidth: CGFloat?
     }
 
@@ -2038,9 +2039,9 @@ public final class InteractivePDFView: PDFView {
 
     public override func hitTest(_ point: NSPoint) -> NSView? {
         if let toolbar = toolbarHostingView, !toolbar.isHidden {
-            let p = toolbar.convert(point, from: self)
-            if toolbar.bounds.contains(p) {
-                return toolbar.hitTest(p) ?? toolbar
+            let pointInSelf = superview.map { convert(point, from: $0) } ?? point
+            if toolbar.frame.contains(pointInSelf) {
+                return toolbar.hitTest(pointInSelf) ?? toolbar
             }
         }
         return super.hitTest(point)
@@ -2275,17 +2276,45 @@ public final class InteractivePDFView: PDFView {
 
     private static var toolbarSizeCache: [String: CGSize] = [:]
 
+    private func currentEmphasisMatch() -> (cardID: UUID, phrase: String, rects: [HighlightRect])? {
+        guard let targetID = targetCardID ?? selectedCardID,
+              let card = cards.first(where: { $0.id == targetID }),
+              !card.emphasisList.isEmpty else { return nil }
+        let candidateText: String
+        if let pending = pendingSelection {
+            candidateText = pending.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            candidateText = card.highlightText.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard let matched = ExcerptSegment.matchingEmphasisPhrase(for: candidateText, in: card.emphasisList) else {
+            return nil
+        }
+        let matchedRects: [HighlightRect]
+        if card.emphasisList.count <= 1 && !card.emphasisRects.isEmpty {
+            matchedRects = card.emphasisRects
+        } else if let doc = document {
+            var lookupCard = card
+            lookupCard.emphasisRects = []
+            let resolved = PDFHighlightResolver.lineRects(forPhrase: matched, in: lookupCard, in: doc)
+            matchedRects = resolved.isEmpty ? (pendingSelection?.rects ?? card.emphasisRects) : resolved
+        } else {
+            matchedRects = pendingSelection?.rects ?? card.emphasisRects
+        }
+        return (targetID, matched, matchedRects)
+    }
+
     private func measuredToolbarSize(
         for mode: PDFPopoverMode,
         hasTargetCard: Bool,
-        isWithinTargetHighlight: Bool
+        isWithinTargetHighlight: Bool,
+        isEmphasized: Bool
     ) -> CGSize {
         let key: String
         switch mode {
         case .create:
-            key = "create_\(hasTargetCard)_\(isWithinTargetHighlight)"
+            key = "create_\(hasTargetCard)_\(isWithinTargetHighlight)_\(isEmphasized)"
         case .edit:
-            key = "edit"
+            key = "edit_\(isEmphasized)"
         case .emphasisSelection:
             key = "emphasis"
         }
@@ -2297,7 +2326,8 @@ public final class InteractivePDFView: PDFView {
             arrowOffset: 20,
             isArrowFlipped: false,
             hasTargetCard: hasTargetCard,
-            isWithinTargetHighlight: isWithinTargetHighlight
+            isWithinTargetHighlight: isWithinTargetHighlight,
+            isEmphasized: isEmphasized
         )
         let measured = NSHostingView(rootView: measureView).fittingSize
         let safeSize = CGSize(width: max(measured.width, 240.0), height: max(measured.height, 46.0))
@@ -2317,11 +2347,14 @@ public final class InteractivePDFView: PDFView {
         isWithinTargetHighlight: Bool = false
     ) {
         guard let targetPage else { hideToolbar(); return }
+        let isEmphasized = (mode != .create || (hasTargetCard && isWithinTargetHighlight))
+            && currentEmphasisMatch() != nil
 
         let measuredSize = measuredToolbarSize(
             for: mode,
             hasTargetCard: hasTargetCard,
-            isWithinTargetHighlight: isWithinTargetHighlight
+            isWithinTargetHighlight: isWithinTargetHighlight,
+            isEmphasized: isEmphasized
         )
         let maxAllowedWidth = max(180.0, bounds.width - 20.0)
         let toolbarWidth = min(measuredSize.width, maxAllowedWidth)
@@ -2435,6 +2468,7 @@ public final class InteractivePDFView: PDFView {
             },
             hasTargetCard: hasTargetCard,
             isWithinTargetHighlight: isWithinTargetHighlight,
+            isEmphasized: isEmphasized,
             maxWidth: needsScroll ? toolbarWidth : nil
         )
 
@@ -2445,6 +2479,7 @@ public final class InteractivePDFView: PDFView {
             isArrowFlipped: isArrowFlipped,
             hasTargetCard: hasTargetCard,
             isWithinTargetHighlight: isWithinTargetHighlight,
+            isEmphasized: isEmphasized,
             maxWidth: needsScroll ? toolbarWidth : nil
         )
         if let existing = toolbarHostingView {
@@ -2589,12 +2624,37 @@ public final class InteractivePDFView: PDFView {
         setNeedsDisplay(bounds)
     }
 
-    private func handleDeleteEmphasis() {
-        guard let emp = selectedEmphasisPhrase else { return }
-        deleteEmphasisHandler?(emp.cardID, emp.text, emp.rects)
+    private func removeEmphasis(cardID: UUID, phrase: String, rects: [HighlightRect]) {
+        deleteEmphasisHandler?(cardID, phrase, rects)
+
+        let clean = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        var cardRemovedAll = false
+        var cleanupRects = rects
+
+        if let idx = cards.firstIndex(where: { $0.id == cardID }) {
+            var card = cards[idx]
+            if !clean.isEmpty {
+                card.emphasisList.removeAll { ExcerptSegment.emphasisMatches($0, clean) }
+            } else if card.emphasisList.count <= 1 {
+                card.emphasisList.removeAll()
+            }
+            if card.emphasisList.isEmpty {
+                cardRemovedAll = true
+                cleanupRects.append(contentsOf: card.emphasisRects)
+                cleanupRects.append(contentsOf: card.highlightRects)
+                card.emphasisRects = []
+            } else {
+                card.emphasisRects.removeAll { r in
+                    rects.contains { e in
+                        e.page == r.page && abs(e.y - r.y) < 2.0 && abs(e.x - r.x) < 4.0
+                    }
+                }
+            }
+            cards[idx] = card
+        }
 
         if let doc = document {
-            for r in emp.rects {
+            for r in cleanupRects {
                 guard let page = doc.page(at: r.page) else { continue }
                 let rBox = CGRect(x: r.x - 4, y: r.y - 4, width: r.width + 8, height: r.height + 8)
                 let annotsToRemove = page.annotations.filter { annot in
@@ -2606,22 +2666,14 @@ public final class InteractivePDFView: PDFView {
                 }
             }
         }
-
-        if let idx = cards.firstIndex(where: { $0.id == emp.cardID }) {
-            var card = cards[idx]
-            card.emphasisList.removeAll { empItem in
-                empItem == emp.text ||
-                empItem.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty } ==
-                emp.text.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
-            }
-            card.emphasisRects.removeAll { r in
-                emp.rects.contains { e in
-                    e.page == r.page && abs(e.y - r.y) < 2.0 && abs(e.x - r.x) < 4.0
-                }
-            }
-            cards[idx] = card
+        if cardRemovedAll {
+            setNeedsDisplay(bounds)
         }
+    }
 
+    private func handleDeleteEmphasis() {
+        guard let emp = selectedEmphasisPhrase else { return }
+        removeEmphasis(cardID: emp.cardID, phrase: emp.text, rects: emp.rects)
         clearEmphasisSelectionHighlight()
         selectedEmphasisPhrase = nil
         updateToolbarPosition()
@@ -2779,6 +2831,25 @@ public final class InteractivePDFView: PDFView {
 
     private func handleToolbarEmphasize() {
         guard let targetID = targetCardID ?? selectedCardID else { return }
+        let wasPending = pendingSelection != nil
+        if let existing = currentEmphasisMatch() {
+            removeEmphasis(cardID: existing.cardID, phrase: existing.phrase, rects: existing.rects)
+            clearPendingSelection()
+            clearBrackets()
+            if wasPending, let card = cards.first(where: { $0.id == targetID }), let doc = document {
+                let segment = card.effectiveSegments.first(where: { $0.id == selectedSegmentID }) ?? card.effectiveSegments.first
+                let handleRects = (segment?.rects.isEmpty == false) ? segment!.rects : PDFHighlightResolver.lineRects(for: card, in: doc)
+                let accent = NSColor(MarginNoteTheme.cardColors(for: card.colorIndex).accent)
+                installHandleAnnotations(for: handleRects, accent: accent)
+            }
+            targetCardID = nil
+            selectedCardID = targetID
+            activeToolbarOwner = .pdf
+            updateToolbarPosition()
+            setNeedsDisplay(bounds)
+            return
+        }
+
         let text: String
         let rects: [HighlightRect]
         if let pending = pendingSelection {
@@ -2802,7 +2873,7 @@ public final class InteractivePDFView: PDFView {
         // Update local in-memory card immediately so redraw won't drop emphasis
         if let idx = cards.firstIndex(where: { $0.id == targetID }) {
             var updated = cards[idx]
-            if !updated.emphasisList.contains(text) {
+            if !updated.emphasisList.contains(where: { ExcerptSegment.emphasisMatches($0, text) }) {
                 updated.emphasisList.append(text)
             }
             for r in rects {
@@ -2815,7 +2886,6 @@ public final class InteractivePDFView: PDFView {
 
         clearPendingSelection()
         clearBrackets()
-        hideToolbar()
         if let card = cards.first(where: { $0.id == targetID }), let doc = document {
             let segment = card.effectiveSegments.first(where: { $0.id == selectedSegmentID }) ?? card.effectiveSegments.first
             let handleRects = (segment?.rects.isEmpty == false) ? segment!.rects : PDFHighlightResolver.lineRects(for: card, in: doc)
@@ -2823,6 +2893,9 @@ public final class InteractivePDFView: PDFView {
             installHandleAnnotations(for: handleRects, accent: accent)
         }
         targetCardID = nil
+        selectedCardID = targetID
+        activeToolbarOwner = .pdf
+        updateToolbarPosition()
         setNeedsDisplay(bounds)
     }
 
@@ -4097,14 +4170,18 @@ public final class InteractivePDFView: PDFView {
             for rect in card.emphasisRects where rect.page == pageIndex {
                 let rBox = CGRect(x: rect.x, y: rect.y - 4, width: rect.width, height: rect.height + 8).insetBy(dx: -4, dy: -3)
                 if rBox.contains(point) {
-                    let matchedPhrase = card.emphasisList.first(where: { phrase in
-                        let pRects = PDFHighlightResolver.lineRects(forPhrase: phrase, in: card, in: document)
-                        return pRects.contains(where: { $0.page == rect.page && abs($0.y - rect.y) < 2.0 && abs($0.x - rect.x) < 4.0 })
-                    }) ?? card.emphasisList.first ?? ""
-                    let phraseRects = card.emphasisRects.filter { e in
-                        card.emphasisRects.count == 1 || abs(e.y - rect.y) < 60
+                    if card.emphasisList.count == 1, let onlyPhrase = card.emphasisList.first {
+                        return EmphasisHitInfo(cardID: card.id, text: onlyPhrase, rects: card.emphasisRects, hitLine: rect)
                     }
-                    return EmphasisHitInfo(cardID: card.id, text: matchedPhrase, rects: phraseRects.isEmpty ? [rect] : phraseRects, hitLine: rect)
+                    var lookupCard = card
+                    lookupCard.emphasisRects = []
+                    for phrase in card.emphasisList where !phrase.isEmpty {
+                        let pRects = PDFHighlightResolver.lineRects(forPhrase: phrase, in: lookupCard, in: document)
+                        if pRects.contains(where: { $0.page == rect.page && abs($0.y - rect.y) < 2.0 && abs($0.x - rect.x) < 4.0 }) {
+                            return EmphasisHitInfo(cardID: card.id, text: phrase, rects: pRects, hitLine: rect)
+                        }
+                    }
+                    return EmphasisHitInfo(cardID: card.id, text: card.emphasisList.first ?? "", rects: card.emphasisRects, hitLine: rect)
                 }
             }
         }

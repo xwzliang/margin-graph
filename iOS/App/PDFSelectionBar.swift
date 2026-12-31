@@ -225,6 +225,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
     let showingSaved: Bool
     let hasTarget: Bool
     let canEmphasize: Bool
+    let isEmphasized: Bool
     let selectedColor: Int?
     let hasText: Bool
     let deleteLabel: String
@@ -948,11 +949,13 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
     let largeTargets = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
       || UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning || UIAccessibility.isAssistiveTouchRunning
     let isEmphasis = showingSaved && saved?.emphasis != nil
+    let isEmphasized = showingSaved && (saved.map { ExcerptSegment.matchingEmphasisPhrase(for: $0.text, in: $0.card.emphasisList) != nil } ?? false)
     let key = CommandKey(
       arrangement: arrangement,
       showingSaved: showingSaved,
       hasTarget: hasSelectedCard || emphasis,
       canEmphasize: emphasis,
+      isEmphasized: isEmphasized,
       selectedColor: showingSaved ? saved?.card.colorIndex : nil,
       hasText: !showingSaved || saved?.text.isEmpty == false,
       deleteLabel: saved?.deleteLabel ?? "Delete Note",
@@ -973,6 +976,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
                             documentOnly: documentOnly)
       } else {
         PDFSelectionCommands(hasTarget: key.hasTarget, canEmphasize: key.canEmphasize,
+          isEmphasized: key.isEmphasized,
           selectedColor: key.selectedColor, hasText: key.hasText,
           deleteLabel: key.deleteLabel, arrangement: arrangement, largeTargets: largeTargets,
           documentOnly: documentOnly,

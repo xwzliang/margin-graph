@@ -244,6 +244,50 @@ public struct ExcerptSegment: Codable, Hashable, Sendable, Identifiable {
         return result
     }
 
+    private static func canonicalEmphasisText(_ text: String) -> String {
+        let lower = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var out = ""
+        out.reserveCapacity(lower.count)
+        var skipWhitespace = false
+        for scalar in lower.unicodeScalars {
+            if scalar == "-" || scalar == "\u{00AD}" || scalar == "\u{2010}" || scalar == "\u{2011}" {
+                skipWhitespace = true
+                continue
+            }
+            if CharacterSet.whitespacesAndNewlines.contains(scalar) {
+                if skipWhitespace { continue }
+                if !out.isEmpty && !out.hasSuffix(" ") { out.append(" ") }
+                continue
+            }
+            skipWhitespace = false
+            out.unicodeScalars.append(scalar)
+        }
+        return out.trimmingCharacters(in: .whitespaces)
+    }
+
+    public static func emphasisMatches(_ lhs: String, _ rhs: String) -> Bool {
+        let a = lhs.trimmingCharacters(in: .whitespacesAndNewlines)
+        let b = rhs.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !a.isEmpty, !b.isEmpty else { return false }
+        if a.caseInsensitiveCompare(b) == .orderedSame { return true }
+        let normA = normalizedText(a)
+        let normB = normalizedText(b)
+        if normA.caseInsensitiveCompare(normB) == .orderedSame { return true }
+        let canonA = canonicalEmphasisText(a)
+        let canonB = canonicalEmphasisText(b)
+        if !canonA.isEmpty && canonA == canonB { return true }
+        return !rangesOfPhrase(a, in: b).isEmpty && !rangesOfPhrase(b, in: a).isEmpty
+    }
+
+    public static func matchingEmphasisPhrase(for text: String, in emphasisList: [String]) -> String? {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return nil }
+        if let exact = emphasisList.first(where: { emphasisMatches($0, clean) }) {
+            return exact
+        }
+        return emphasisList.first(where: { !rangesOfPhrase(clean, in: $0).isEmpty })
+    }
+
     static func normalizedText(_ rawText: String) -> String {
         let blocks = rawText.components(separatedBy: "\n\n")
         var normalizedBlocks: [String] = []

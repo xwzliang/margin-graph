@@ -88,6 +88,7 @@ enum PDFPassageStyle {
 struct PDFSelectionCommands: View {
     let hasTarget: Bool
     let canEmphasize: Bool
+    var isEmphasized = false
     var selectedColor: Int? = nil
     var hasText = true
     var deleteLabel = "Delete Note"
@@ -183,7 +184,9 @@ struct PDFSelectionCommands: View {
 
     @ViewBuilder private var copyActions: some View {
         textButton("Copy", .copy)
-        if canEmphasize { textButton("Emphasize", .emphasize).disabled(!hasText) }
+        if canEmphasize {
+            textButton(isEmphasized ? "Unemphasize" : "Emphasize", .emphasize).disabled(!hasText)
+        }
     }
 
     @ViewBuilder private var targetActions: some View {
