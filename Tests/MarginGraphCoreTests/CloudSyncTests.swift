@@ -2649,5 +2649,13 @@ extension CloudSyncTests {
         XCTAssertNil(try ipad.db.referenceStudyLink(bibliography: ipadRefsURL, key: "Dixit_2010_ArtOfStrategy"))
         XCTAssertEqual(try ipad.db.referenceStudyLink(bibliography: ipadRefsURL, key: "Kahneman_2011_Thinking"),
                        .init(topicID: topicB.id, bookMD5: bookB.md5))
+
+        // Steady-state syncs on both devices must settle with zero changes (and cache bib stamps).
+        let macQuiet = try await macSync.sync()
+        let ipadQuiet = try await ipadSync.sync()
+        XCTAssertFalse(macQuiet.changed)
+        XCTAssertFalse(ipadQuiet.changed)
+        XCTAssertTrue(macQuiet.verified.contains(bibID))
+        XCTAssertTrue(ipadQuiet.verified.contains(bibID))
     }
 }

@@ -185,7 +185,10 @@ actor CloudSync {
     }
 
     func overview() throws -> CloudOverview {
-        let local = try localCatalog(remote: state.remote)
+        try overview(local: localCatalog(remote: state.remote))
+    }
+
+    private func overview(local: [CloudID: CloudEntry]) throws -> CloudOverview {
         var result = CloudOverview(local: local, remote: state.remote, selected: state.selected,
                                    verified: state.verified, downloaded: state.downloaded)
         result.conflicts = try (state.conflicts ?? []).map(comparison)
@@ -1082,7 +1085,7 @@ actor CloudSync {
                     try projection?.set(child, "include." + child.id)
                 }
                 if id.kind == .bibliography {
-                    let existingTopics = try library.db.allTopicIDs()
+                    let existingTopics = Set(local.keys.compactMap { $0.kind == .notebook ? $0.uuid : nil })
                     try Self.preserveDeferredStudyLinks(in: &projection, from: base.baseline, existingTopics: existingTopics)
                 }
             }
@@ -1200,7 +1203,7 @@ actor CloudSync {
         try Task.checkCancellation()
         report("Applying changes…")
         let existingTopicsBeforeApply = plans.contains(where: { $0.id.kind == .bibliography })
-            ? try library.db.allTopicIDs()
+            ? Set(local.keys.compactMap { $0.kind == .notebook ? $0.uuid : nil })
             : Set<UUID>()
         let updates = try plans.filter { try Self.hasApplicableUpdate($0, existingTopics: existingTopicsBeforeApply) }
         var observed: [CloudID: CloudRecord] = [:]
@@ -1277,7 +1280,7 @@ actor CloudSync {
                 }
             }
         }
-        let final = try library.catalog(includeEmptyVault: processed.contains(.zettelVault))
+        var final = updates.isEmpty ? local : try library.catalog(includeEmptyVault: processed.contains(.zettelVault))
         for plan in plans {
             var next = plan.base
             if plan.local == nil { state.downloaded.insert(plan.id) }
@@ -1293,7 +1296,13 @@ actor CloudSync {
             state.verified = state.verified.subtracting(processed).union(processed.intersection(final.keys))
         }
         try save()
-        var result = try overview()
+        recordReferenceStamps()
+        if !updates.isEmpty {
+            for id in final.keys where id.kind == .folder || id.kind == .document || id.kind == .deck {
+                final[id]?.includes.removeAll { state.excluded.contains($0) && state.remote[$0] == nil }
+            }
+        }
+        var result = try overview(local: final)
         result.changed = !updates.isEmpty || !deletedLocally.isEmpty
         result.refreshedZettel = updates.contains { $0.id == .zettelVault }
         result.refreshedNotebooks = Set(updates.compactMap {
@@ -1653,7 +1662,7 @@ actor CloudSync {
                     try projection?.set(child, "include." + child.id)
                 }
                 if id.kind == .bibliography {
-                    let existingTopics = try library.db.allTopicIDs()
+                    let existingTopics = Set(local.keys.compactMap { $0.kind == .notebook ? $0.uuid : nil })
                     try Self.preserveDeferredStudyLinks(in: &projection, from: base.baseline, existingTopics: existingTopics)
                 }
             }
@@ -1866,7 +1875,7 @@ actor CloudSync {
         try Task.checkCancellation()
         report("Applying changes…")
         let existingTopicsBeforeApply = plans.contains(where: { $0.id.kind == .bibliography })
-            ? try library.db.allTopicIDs()
+            ? Set(local.keys.compactMap { $0.kind == .notebook ? $0.uuid : nil })
             : Set<UUID>()
         let updates = try plans.filter { try Self.hasApplicableUpdate($0, existingTopics: existingTopicsBeforeApply) }
         var observed: [CloudID: CloudRecord] = [:]
@@ -1967,7 +1976,16 @@ actor CloudSync {
             }
         }
 
-        let final = try library.catalog(includeEmptyVault: processed.contains(.zettelVault))
+        let final: [CloudID: CloudEntry]
+        if updates.isEmpty {
+            final = local
+        } else {
+            var reloaded = try library.catalog(includeEmptyVault: processed.contains(.zettelVault))
+            for id in reloaded.keys where id.kind == .folder || id.kind == .document || id.kind == .deck {
+                reloaded[id]?.includes.removeAll { state.excluded.contains($0) && remote[$0] == nil }
+            }
+            final = reloaded
+        }
         for plan in plans {
             var next = plan.base
             if plan.local == nil { state.downloaded.insert(plan.id) }
@@ -1990,7 +2008,8 @@ actor CloudSync {
             state.verified = state.verified.subtracting(processed).union(processed.intersection(final.keys))
         }
         try save()
-        var result = try overview()
+        recordReferenceStamps()
+        var result = try overview(local: final)
         result.changed = !updates.isEmpty || !deletedLocally.isEmpty
         result.refreshedZettel = updates.contains { $0.id == .zettelVault }
         result.refreshedNotebooks = Set(updates.compactMap {

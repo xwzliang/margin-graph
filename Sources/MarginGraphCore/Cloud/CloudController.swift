@@ -807,6 +807,9 @@ final class CloudController {
                     }
                     if hasChanges, !Task.isCancelled, self.engine === engine {
                         await self.run(automatic: true)
+                        if self.error != nil || Date().timeIntervalSince(started) < 2 {
+                            try? await Task.sleep(for: .seconds(3))
+                        }
                     } else if Date().timeIntervalSince(started) < 2 {
                         try? await Task.sleep(for: .seconds(3))
                     }
