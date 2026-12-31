@@ -90,9 +90,18 @@ final class ReferenceWorkspace: ObservableObject {
     func bibliography(for document: Document, database: Database, topicID: UUID?,
                       includesNotebookLink: Bool) async throws -> [DocumentBibliographyEntry] {
         let files = files
-        return try await Task.detached {
-            try await DocumentBibliographyEntry.records(for: document, database: database, topicID: topicID,
-                includesNotebookLink: includesNotebookLink, files: files) { try BibTeXLibrary.load($0).entries }
+        return try await Task.detached(priority: .userInitiated) {
+            try await DocumentBibliographyEntry.records(
+                for: document,
+                database: database,
+                topicID: topicID,
+                includesNotebookLink: includesNotebookLink,
+                files: files,
+                readEntry: { url, key in
+                    try BibTeXLibrary.findEntry(key: key, in: url)
+                },
+                read: { try BibTeXLibrary.load($0).entries }
+            )
         }.value
     }
 

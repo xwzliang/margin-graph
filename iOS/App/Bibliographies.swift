@@ -70,6 +70,7 @@ struct BibliographyFile: Sendable {
   private var attachments: [String: [String: Data]] = [:]
   private var sessionPDFs: [String: [String: URL]] = [:]
   @Published private(set) var tabs: [Tab] = []
+  var openFileURLs: [URL] { tabs.compactMap { urls[$0.id] } }
   @Published private(set) var active: UUID?
   @Published private(set) var file: BibliographyFile?
   @Published private(set) var busy = false
@@ -237,6 +238,31 @@ struct BibliographyFile: Sendable {
   func bibliography(for document: Document, database: Database, topicID: UUID,
                     includesNotebookLink: Bool, localPDF: URL) async throws -> [DocumentBibliographyEntry] {
     try await Task.detached(priority: .userInitiated) { [tabs, urls] in
+      // Fast path: when a saved link already exists, resolve only the matching
+      // tab and scan only that citation key without touching unrelated files.
+      let citations = try database.referenceStudyCitations(
+        bookMD5: document.md5, topicID: topicID, includesNotebookLink: includesNotebookLink
+      )
+      if !citations.isEmpty {
+        var fastSaved = [DocumentBibliographyEntry]()
+        var firstError: Error?
+        for citation in citations {
+          let targetPath = citation.bibliography.standardizedFileURL.path
+          guard let tab = tabs.first(where: { urls[$0.id]?.standardizedFileURL.path == targetPath }) else { continue }
+          do {
+            let url = try tab.resolve(urls[tab.id])
+            if let entry = try BibTeXLibrary.findEntry(key: citation.key, in: url) {
+              fastSaved.append(DocumentBibliographyEntry(bibliography: citation.bibliography, entry: entry))
+            }
+          } catch {
+            if firstError == nil { firstError = error }
+          }
+        }
+        if !fastSaved.isEmpty { return fastSaved }
+        if firstError == nil {
+          // Fall back to full tab resolution in case bookmark URL changed.
+        }
+      }
       var resolutionError: Error?
       let files = tabs.compactMap { tab -> URL? in
         do { return try tab.resolve(urls[tab.id]) }
@@ -246,7 +272,12 @@ struct BibliographyFile: Sendable {
         }
       }
       let records = try await DocumentBibliographyEntry.records(for: document, database: database, topicID: topicID,
-        includesNotebookLink: includesNotebookLink, files: files, localPDF: localPDF) { requested in
+        includesNotebookLink: includesNotebookLink, files: files, localPDF: localPDF,
+        readEntry: { requested, key in
+          guard let url = files.first(where: { $0.standardizedFileURL.path == requested.standardizedFileURL.path })
+          else { throw DatabaseError.open("Reopen " + requested.lastPathComponent + " in Reference.") }
+          return try BibTeXLibrary.findEntry(key: key, in: url)
+        }) { requested in
           guard let url = files.first(where: { $0.standardizedFileURL.path == requested.standardizedFileURL.path })
           else { throw DatabaseError.open("Reopen " + requested.lastPathComponent + " in Reference.") }
           return try BibliographyFile.open(url).entries
@@ -476,7 +507,7 @@ struct ReferenceShelf: View {
           }.fixedSize()
         }
 
-        CloudToolbarButton()
+        CloudToolbarButton(scope: .reference, referenceFiles: files.openFileURLs)
 
         Spacer(minLength: 4)
 

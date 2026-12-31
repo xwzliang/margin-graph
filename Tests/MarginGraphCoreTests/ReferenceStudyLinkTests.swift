@@ -240,4 +240,44 @@ extension ReferenceStudyLinkTests {
         XCTAssertFalse(try resolve().isSaved)
         XCTAssertEqual(try resolve().document?.id, first.id)
     }
+
+    func testFindEntryFastPathAndCacheInvalidation() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mg-bib-fast-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("refs.bib")
+
+        var entries: [String] = []
+        for i in 0..<1000 {
+            entries.append("""
+            @book{key\(i),
+                title = {Sample Volume \(i)},
+                author = {Author \(i)},
+                year = {\(1900 + (i % 120))},
+                abstract = {Some moderately long abstract text describing concepts and references for item \(i).}
+            }
+            """)
+        }
+        try entries.joined(separator: "\n\n").write(to: file, atomically: true, encoding: .utf8)
+        BibTeXLibrary.invalidateCache(for: file)
+
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let found = try BibTeXLibrary.findEntry(key: "key999", in: file)
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+        XCTAssertEqual(found?.key, "key999")
+        XCTAssertEqual(found?.title, "Sample Volume 999")
+        XCTAssertLessThan(elapsedMs, 50.0, "Targeted single-entry lookup should be fast even on 1000 entries")
+        print(String(format: "⚡️ BibTeX findEntry(1000 entries) elapsed: %.2f ms", elapsedMs))
+
+        // Update via save and confirm cache invalidation returns new title
+        var updatedSource = try XCTUnwrap(found?.source)
+        updatedSource = updatedSource.replacingOccurrences(of: "Sample Volume 999", with: "Updated Volume 999")
+        let updated = try BibTeXLibrary.entry(updatedSource)
+        try BibTeXLibrary.save(updated, replacing: found, in: file)
+        XCTAssertEqual(try BibTeXLibrary.findEntry(key: "key999", in: file)?.title, "Updated Volume 999")
+
+        // Delete and confirm lookup returns nil
+        try BibTeXLibrary.delete(updated, from: file)
+        XCTAssertNil(try BibTeXLibrary.findEntry(key: "key999", in: file))
+    }
 }

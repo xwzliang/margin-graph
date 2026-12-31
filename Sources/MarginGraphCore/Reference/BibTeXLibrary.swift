@@ -69,12 +69,16 @@ public enum BibTeXError: LocalizedError {
 public struct BibTeXLibrary: Sendable {
     private let bytes: [UInt8]
     private let records: [Record]
+    public let entries: [BibTeXEntry]
+    private let entriesByKey: [String: BibTeXEntry]
     private struct Record: Sendable {
         let range: Range<Int>
         let entry: BibTeXEntry
     }
 
-    public var entries: [BibTeXEntry] { records.map(\.entry) }
+    public func entry(forKey key: String) -> BibTeXEntry? {
+        entriesByKey[key]
+    }
 
     public init(source: String) throws {
         let bytes = Array(source.utf8)
@@ -122,6 +126,13 @@ public struct BibTeXLibrary: Sendable {
             records.append(Record(range: start..<position, entry: entry))
         }
         self.records = records
+        let parsedEntries = records.map(\.entry)
+        self.entries = parsedEntries
+        var byKey = [String: BibTeXEntry](minimumCapacity: parsedEntries.count)
+        for entry in parsedEntries where byKey[entry.key] == nil {
+            byKey[entry.key] = entry
+        }
+        self.entriesByKey = byKey
     }
 
     // Cache complete file parses only. Byte identity matters for replacement
@@ -130,6 +141,50 @@ public struct BibTeXLibrary: Sendable {
     private final class Parse {
         let library: BibTeXLibrary
         init(_ library: BibTeXLibrary) { self.library = library }
+    }
+
+    private struct FileCacheEntry: Sendable {
+        let size: UInt64
+        let modified: Date?
+        let library: BibTeXLibrary
+    }
+
+    private static let fileCacheLock = NSLock()
+    private nonisolated(unsafe) static var fileCache: [String: FileCacheEntry] = [:]
+
+    private static func fileStamp(_ url: URL) -> (size: UInt64, modified: Date?)? {
+        let path = url.standardizedFileURL.path
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+              let size = (attrs[.size] as? NSNumber)?.uint64Value else { return nil }
+        return (size, attrs[.modificationDate] as? Date)
+    }
+
+    public static func invalidateCache(for url: URL) {
+        let key = url.standardizedFileURL.path
+        fileCacheLock.lock()
+        fileCache.removeValue(forKey: key)
+        fileCacheLock.unlock()
+    }
+
+    private static func cachedLibrary(for url: URL) -> BibTeXLibrary? {
+        guard let stamp = fileStamp(url) else { return nil }
+        let key = url.standardizedFileURL.path
+        fileCacheLock.lock()
+        let hit = fileCache[key]
+        fileCacheLock.unlock()
+        guard let hit, hit.size == stamp.size, hit.modified == stamp.modified else { return nil }
+        return hit.library
+    }
+
+    private static func storeInFileCache(_ library: BibTeXLibrary, for url: URL, stamp: (size: UInt64, modified: Date?)?) {
+        guard let stamp else { return }
+        let key = url.standardizedFileURL.path
+        fileCacheLock.lock()
+        if fileCache.count > 16 {
+            fileCache.removeAll(keepingCapacity: true)
+        }
+        fileCache[key] = FileCacheEntry(size: stamp.size, modified: stamp.modified, library: library)
+        fileCacheLock.unlock()
     }
 
     private nonisolated(unsafe) static let parses: NSCache<NSData, Parse> = {
@@ -149,7 +204,78 @@ public struct BibTeXLibrary: Sendable {
     }
 
     public static func load(_ url: URL) throws -> Self {
-        try parsedFile(String(contentsOf: url, encoding: .utf8))
+        if let cached = cachedLibrary(for: url) { return cached }
+        let stamp = fileStamp(url)
+        let library = try parsedFile(String(contentsOf: url, encoding: .utf8))
+        storeInFileCache(library, for: url, stamp: stamp)
+        return library
+    }
+
+    /// Fast O(1) cached or single-entry scan for a known citation key.
+    /// Avoids parsing hundreds/thousands of unrelated entries on linked-BibTeX lookup.
+    public static func findEntry(key: String, in url: URL) throws -> BibTeXEntry? {
+        guard validKey(key) else { return nil }
+        if let cached = cachedLibrary(for: url) {
+            return cached.entry(forKey: key)
+        }
+        let stamp = fileStamp(url)
+        let data = try Data(contentsOf: url)
+        let bytes = [UInt8](data)
+        // Only take the direct single-entry fast path when the file has no @string macros.
+        let keyBytes = Array(key.utf8)
+        var hasMacros = false
+        var pos = 0
+        while pos < bytes.count {
+            if bytes[pos] == 37 {
+                pos = endOfLine(bytes, from: pos)
+                continue
+            }
+            guard bytes[pos] == 64 else {
+                pos += 1
+                continue
+            }
+            let start = pos
+            pos += 1
+            let typeStart = pos
+            while pos < bytes.count, isName(bytes[pos]) { pos += 1 }
+            let typeLen = pos - typeStart
+            if typeLen == 6 {
+                let isString =
+                    (bytes[typeStart] | 32) == 115 &&
+                    (bytes[typeStart + 1] | 32) == 116 &&
+                    (bytes[typeStart + 2] | 32) == 114 &&
+                    (bytes[typeStart + 3] | 32) == 105 &&
+                    (bytes[typeStart + 4] | 32) == 110 &&
+                    (bytes[typeStart + 5] | 32) == 103
+                if isString { hasMacros = true; break }
+            }
+            skipWhitespace(bytes, position: &pos, end: bytes.count)
+            guard typeLen > 0, pos < bytes.count, bytes[pos] == 123 || bytes[pos] == 40 else {
+                continue
+            }
+            let open = pos
+            guard let close = entryEnd(bytes, open: open) else { break }
+            pos = close + 1
+            // Compare trimmed entry key against keyBytes without allocating String.
+            var ks = open + 1
+            skipWhitespace(bytes, position: &ks, end: close)
+            var ke = ks
+            while ke < close, bytes[ke] != 44 { ke += 1 }
+            while ke > ks, isWhitespace(bytes[ke - 1]) { ke -= 1 }
+            if ke - ks == keyBytes.count && bytes[ks..<ke].elementsEqual(keyBytes) {
+                let entryText = text(bytes, start..<pos)
+                if let entry = try? Self(source: entryText).entry(forKey: key) {
+                    return entry
+                }
+            }
+        }
+        if !hasMacros {
+            // Scanned cleanly without finding the key — avoid a second full parse if absent.
+            return nil
+        }
+        let library = try parsedFile(String(decoding: data, as: UTF8.self))
+        storeInFileCache(library, for: url, stamp: stamp)
+        return library.entry(forKey: key)
     }
 
     public static func entry(_ source: String) throws -> BibTeXEntry {
@@ -215,8 +341,9 @@ public struct BibTeXLibrary: Sendable {
     }
 
     public static func save(_ entry: BibTeXEntry, replacing original: BibTeXEntry? = nil, in url: URL) throws {
+        defer { invalidateCache(for: url) }
         try coordinate(url) { actualURL in
-            let current = try load(actualURL)
+            let current = try parsedFile(String(contentsOf: actualURL, encoding: .utf8))
             return try current.saving(entry, replacing: original)
         }
     }
@@ -235,7 +362,8 @@ public struct BibTeXLibrary: Sendable {
     }
 
     public static func delete(_ entry: BibTeXEntry, from url: URL) throws {
-        try coordinate(url) { try load($0).deleting(entry) }
+        defer { invalidateCache(for: url) }
+        try coordinate(url) { try parsedFile(String(contentsOf: $0, encoding: .utf8)).deleting(entry) }
     }
 
     func deleting(_ entry: BibTeXEntry) throws -> Data {

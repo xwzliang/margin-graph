@@ -28,9 +28,26 @@ extension DocumentBibliographyEntry {
     static func lookup(for document: Document, database: Database, topicID: UUID?,
                        includesNotebookLink: Bool, files: [URL], localPDF: URL? = nil,
                        unmatched: ([Database.SuggestedReference]) -> Void = { _ in },
+                       readEntry: ((URL, String) throws -> BibTeXEntry?)? = nil,
                        read: (URL) throws -> [BibTeXEntry]) throws -> [Self] {
         let citations = try database.referenceStudyCitations(bookMD5: document.md5, topicID: topicID,
                                                             includesNotebookLink: includesNotebookLink)
+        if let readEntry, !citations.isEmpty {
+            var fastSaved: [DocumentBibliographyEntry] = []
+            var firstError: Error?
+            for citation in citations {
+                do {
+                    if let entry = try readEntry(citation.bibliography, citation.key) {
+                        fastSaved.append(DocumentBibliographyEntry(bibliography: citation.bibliography, entry: entry))
+                    }
+                } catch {
+                    if firstError == nil { firstError = error }
+                }
+            }
+            if !fastSaved.isEmpty { return fastSaved }
+            if let first = citations.first { throw UnavailableBibliographyEntry(citation: first) }
+            if let firstError { throw firstError }
+        }
         var catalog: [URL: [BibTeXEntry]] = [:]
         var firstReadError: Error?
         func entries(in bibliography: URL) -> [BibTeXEntry] {
@@ -79,11 +96,12 @@ extension DocumentBibliographyEntry {
 
     static func records(for document: Document, database: Database, topicID: UUID?,
                         includesNotebookLink: Bool, files: [URL], localPDF: URL? = nil,
+                        readEntry: ((URL, String) throws -> BibTeXEntry?)? = nil,
                         read: (URL) throws -> [BibTeXEntry]) async throws -> [Self] {
         var catalog = [Database.SuggestedReference]()
         let saved = try lookup(for: document, database: database, topicID: topicID,
                                includesNotebookLink: includesNotebookLink, files: files, localPDF: localPDF,
-                               unmatched: { catalog = $0 }, read: read)
+                               unmatched: { catalog = $0 }, readEntry: readEntry, read: read)
         guard saved.isEmpty, !catalog.isEmpty else { return saved }
         return try await database.suggestedReferences(for: document, in: catalog).map {
             Self(bibliography: $0.bibliography, entry: $0.entry, suggested: true)
