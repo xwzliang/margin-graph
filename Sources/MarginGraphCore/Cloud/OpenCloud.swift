@@ -6,6 +6,13 @@ enum CloudError: LocalizedError {
     case invalid(String)
     case http(Int)
     case changed
+    static func changedBecause(_ reason: String) -> CloudError {
+        #if DEBUG
+        .invalid("The library changed during sync (\(reason)). Local edits are safe. Sync again to include them.")
+        #else
+        .changed
+        #endif
+    }
     var errorDescription: String? {
         switch self {
         case .invalid(let reason): reason

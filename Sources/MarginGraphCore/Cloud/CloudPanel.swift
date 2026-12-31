@@ -647,7 +647,7 @@ struct CloudPanel: View {
                         account = controller.account ?? account
                         notice = nil
                         transferError = nil
-                    }.disabled(controller.busy || processing)
+                    }.disabled(controller.userBusy || processing)
                     .cloudTouchTarget(settings ? "Return to the library" : "Manage the \(controller.serviceName) account")
                 }
                 Button("Done") { controller.presented = false }.keyboardShortcut(.cancelAction)

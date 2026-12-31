@@ -227,7 +227,7 @@ actor CloudSync {
     // Local verification must not publish a header, mutate a base or trust
     // cached file stamps. Compare content changes separately from missing bytes.
     func verifyLocal() throws -> LocalIntegrity {
-        guard !running else { throw CloudError.changed }
+        guard !running else { throw CloudError.changedBecause("already-running") }
         let report = try library.db.withReadSnapshot(cancellable: true) { db in
             let check = try db.zettelRows("PRAGMA quick_check(5)") { db.text($0, 0) }
             var result = LocalIntegrity()
@@ -469,7 +469,7 @@ actor CloudSync {
     }
 
     func select(_ id: CloudID, file: URL? = nil) throws {
-        guard !running else { throw CloudError.changed }
+        guard !running else { throw CloudError.changedBecause("already-running") }
         if let file, id.kind == .bibliography {
             library.references[id] = file
             state.references[id] = file
@@ -482,7 +482,7 @@ actor CloudSync {
     }
 
     func select(_ ids: Set<CloudID>, files: [CloudID: URL] = [:]) throws {
-        guard !running else { throw CloudError.changed }
+        guard !running else { throw CloudError.changedBecause("already-running") }
         let included = CloudOverview.expand(ids, in: state.remote, skipping: [])
         for id in ids {
             if let file = files[id], id.kind == .bibliography {
@@ -498,7 +498,7 @@ actor CloudSync {
 
     @discardableResult
     func stop(_ id: CloudID) throws -> CloudOverview {
-        guard !running else { throw CloudError.changed }
+        guard !running else { throw CloudError.changedBecause("already-running") }
         state.selected.remove(id)
         state.excluded.insert(id)
         try save()
@@ -510,7 +510,7 @@ actor CloudSync {
     /// onto this device while leaving their cloud copies intact.
     @discardableResult
     func stopAfterLocalDelete(_ ids: Set<CloudID>) throws -> CloudOverview {
-        guard !running else { throw CloudError.changed }
+        guard !running else { throw CloudError.changedBecause("already-running") }
         let removed = try expandLocallyDeleted(ids, remote: state.remote)
         for id in removed {
             state.selected.remove(id)
@@ -529,7 +529,7 @@ actor CloudSync {
     /// then stops syncing them on this device.
     @discardableResult
     func deleteFromCloud(_ ids: Set<CloudID>) async throws -> CloudOverview {
-        guard !running else { throw CloudError.changed }
+        guard !running else { throw CloudError.changedBecause("already-running") }
         running = true
         defer { running = false }
         try Task.checkCancellation()
@@ -971,7 +971,7 @@ actor CloudSync {
         if let delta = transport as? any DeltaCloudTransport {
             return try await syncDelta(delta, verify: verify, roots: roots, progress: progress)
         }
-        guard !running else { throw CloudError.changed }
+        guard !running else { throw CloudError.changedBecause("already-running") }
         running = true
         defer { running = false }
         let staging = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -1481,7 +1481,7 @@ actor CloudSync {
         roots: Set<CloudID>? = nil,
         progress: (@Sendable (CloudSyncProgress) -> Void)? = nil
     ) async throws -> CloudOverview {
-        guard !running else { throw CloudError.changed }
+        guard !running else { throw CloudError.changedBecause("already-running") }
         running = true
         defer { running = false }
         let staging = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -1807,7 +1807,7 @@ actor CloudSync {
                     } catch DeltaTransportError.conflict {
                         attempt += 1
                         guard attempt < 4, let latest = try await deltaTransport.getDoc(id) else {
-                            throw CloudError.changed
+                            throw CloudError.changedBecause("conflict-limit:\(id.id)")
                         }
                         currentRev = latest.rev
                         revs[id] = latest.rev
@@ -1888,8 +1888,14 @@ actor CloudSync {
                 let preApplySeq = try library.db.currentDirtySeq()
                 let now = try library.catalog(includeEmptyVault: local[.zettelVault] != nil)
                 for plan in updates {
-                    guard try library.capture(plan.id, catalog: now, inTransaction: true)?.record == plan.local else {
-                        throw CloudError.changed
+                    let current = try library.capture(plan.id, catalog: now, inTransaction: true)?.record
+                    guard current == plan.local else {
+                        let oldKeys = plan.local.map { Set($0.fields.keys) } ?? []
+                        let newKeys = current.map { Set($0.fields.keys) } ?? []
+                        let diff = Array(oldKeys.symmetricDifference(newKeys)).prefix(3)
+                        let changed = Array(oldKeys.intersection(newKeys).filter { plan.local?.fields[$0] != current?.fields[$0] }).prefix(3)
+                        let detail = (diff + changed).joined(separator: ",")
+                        throw CloudError.changedBecause("pre-apply:\(plan.id.id):\(detail)")
                     }
                 }
                 let folders = Set(now.keys.filter { $0.kind == .folder }.map(\.uuid))
@@ -1940,7 +1946,7 @@ actor CloudSync {
                     : Set<UUID>()
                 for plan in updates {
                     guard let saved = try library.capture(plan.id, catalog: catalog, inTransaction: true) else {
-                        throw CloudError.changed
+                        throw CloudError.changedBecause("post-apply-missing:\(plan.id.id)")
                     }
                     if plan.id.kind == .bibliography {
                         var record = saved.record
@@ -2270,7 +2276,7 @@ extension CloudSync {
     func uploadCatalog(_ local: [CloudID: CloudEntry], references: [CloudID: URL], missing: Set<CloudID>,
                        revision: String?, batchSize: Int, progress: (@Sendable (CloudSyncProgress) -> Void)?) async throws
         -> CloudBatchUploader.Summary {
-        guard !running else { throw CloudError.changed }
+        guard !running else { throw CloudError.changedBecause("already-running") }
         running = true
         defer { running = false }
         let (listed, peers, previous, tombstones) = try await catalogs()

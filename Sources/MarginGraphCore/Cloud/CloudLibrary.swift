@@ -46,7 +46,9 @@ struct CloudSnapshot: Equatable, Sendable {
             digest = match.key
         } else {
             digest = try source.digest()
-            guard try CloudFileStamp(url) == stamp else { throw CloudError.changed }
+            guard try CloudFileStamp(url) == stamp else {
+                throw CloudError.changedBecause("file-stamp:\(url.lastPathComponent)")
+            }
         }
         try record.set(CloudAsset(digest: digest, suffix: suffix ?? url.pathExtension), "asset." + name)
         files[digest] = source
@@ -499,7 +501,9 @@ struct CloudLibrary: Sendable {
                 let url = bibliography(id)
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                guard FileManager.default.fileExists(atPath: url.path) else { throw CloudError.changed }
+                guard FileManager.default.fileExists(atPath: url.path) else {
+                    throw CloudError.changedBecause("bibfile-missing:\(url.lastPathComponent)")
+                }
                 try snapshot.record.set("file", "mode")
                 try snapshot.record.set(url.lastPathComponent, "filename")
                 try snapshot.attach(url, name: "bibfile", cached: cached)
