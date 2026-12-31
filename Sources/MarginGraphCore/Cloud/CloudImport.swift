@@ -74,6 +74,27 @@ extension CloudLibrary {
             guard id == .zettelVault else { throw CloudError.changed }
             try applyVault(record, assets)
         case .bibliography:
+            if (try? record.read("mode") as String) == "file",
+               let filename: String = try? record.read("filename") {
+                let safeName = (filename as NSString).lastPathComponent
+                guard !safeName.isEmpty, CloudID.bibliographyFile(safeName) == id else { throw CloudError.changed }
+                let asset: CloudAsset = try record.read("asset.bibfile")
+                guard let source = assets[asset.digest], try source.digest() == asset.digest else {
+                    throw CloudError.invalid("Missing or damaged cloud bibliography file.")
+                }
+                let url = references[id] ?? storage.appendingPathComponent(safeName)
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                let bytes: Data
+                switch source {
+                case .data(let data): bytes = data
+                case .file(let srcURL): bytes = try Data(contentsOf: srcURL)
+                }
+                try bytes.write(to: url, options: .atomic)
+                BibTeXLibrary.invalidateCache(for: url)
+                return
+            }
             let key: String = try record.read("key")
             guard CloudID.citation(key) == id else { throw CloudError.changed }
             let url = bibliography(id)

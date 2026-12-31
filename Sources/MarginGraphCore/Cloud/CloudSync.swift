@@ -18,6 +18,7 @@ struct CloudOverview: Sendable {
     var changed = false
     var refreshedZettel = false
     var refreshedNotebooks: Set<UUID> = []
+    var refreshedBibliographies: [URL] = []
 
     var all: [CloudID: CloudEntry] {
         remote.merging(local) { there, here in
@@ -1214,6 +1215,14 @@ actor CloudSync {
                             try library.applyTopic(plan.id, plan.merged)
                         } else {
                             try library.apply(plan.id, record: plan.merged, assets: plan.assets, folders: folders)
+                            if plan.id.kind == .bibliography,
+                               (try? plan.merged.read("mode") as String) == "file",
+                               let filename: String = try? plan.merged.read("filename") {
+                                let safeName = (filename as NSString).lastPathComponent
+                                let targetURL = library.references[plan.id] ?? library.storage.appendingPathComponent(safeName)
+                                library.references[plan.id] = targetURL
+                                state.references[plan.id] = targetURL
+                            }
                         }
                     }
                 }
@@ -1270,6 +1279,13 @@ actor CloudSync {
         result.refreshedNotebooks = Set(updates.compactMap {
             $0.id.kind == .notebook && !$0.topicOnly ? $0.id.uuid : nil
         }).union(deletedLocally.compactMap { $0.kind == .notebook ? $0.uuid : nil })
+        result.refreshedBibliographies = updates.compactMap { plan in
+            guard plan.id.kind == .bibliography,
+                  (try? plan.merged.read("mode") as String) == "file",
+                  let filename: String = try? plan.merged.read("filename") else { return nil }
+            let safeName = (filename as NSString).lastPathComponent
+            return library.references[plan.id] ?? library.storage.appendingPathComponent(safeName)
+        }
         return result
     }
 
@@ -1787,6 +1803,14 @@ actor CloudSync {
                             try library.applyTopic(plan.id, plan.merged)
                         } else {
                             try library.apply(plan.id, record: plan.merged, assets: plan.assets, folders: folders)
+                            if plan.id.kind == .bibliography,
+                               (try? plan.merged.read("mode") as String) == "file",
+                               let filename: String = try? plan.merged.read("filename") {
+                                let safeName = (filename as NSString).lastPathComponent
+                                let targetURL = library.references[plan.id] ?? library.storage.appendingPathComponent(safeName)
+                                library.references[plan.id] = targetURL
+                                state.references[plan.id] = targetURL
+                            }
                         }
                     }
                 }
@@ -1870,6 +1894,13 @@ actor CloudSync {
         result.refreshedNotebooks = Set(updates.compactMap {
             $0.id.kind == .notebook && !$0.topicOnly ? $0.id.uuid : nil
         }).union(deletedLocally.compactMap { $0.kind == .notebook ? $0.uuid : nil })
+        result.refreshedBibliographies = updates.compactMap { plan in
+            guard plan.id.kind == .bibliography,
+                  (try? plan.merged.read("mode") as String) == "file",
+                  let filename: String = try? plan.merged.read("filename") else { return nil }
+            let safeName = (filename as NSString).lastPathComponent
+            return library.references[plan.id] ?? library.storage.appendingPathComponent(safeName)
+        }
         return result
     }
 
@@ -2063,7 +2094,12 @@ extension CloudSync {
                 case .bibliography:
                     guard state.references[key] == nil else { throw CloudError.changed }
                     let file = library.bibliography(key)
-                    if let entry = try library.entries(at: file).first(where: { CloudID.citation($0.key) == key }) {
+                    if library.isBibliographyFile(key, url: file) {
+                        if FileManager.default.fileExists(atPath: file.path) {
+                            try FileManager.default.removeItem(at: file)
+                        }
+                        BibTeXLibrary.invalidateCache(for: file)
+                    } else if let entry = try library.entries(at: file).first(where: { CloudID.citation($0.key) == key }) {
                         try BibTeXLibrary.delete(entry, from: file)
                     }
                 }

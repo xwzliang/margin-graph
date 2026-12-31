@@ -14,6 +14,10 @@ public struct CloudID: Hashable, Codable, Comparable, Sendable, Identifiable {
     public static func book(_ book: Document) -> Self { Self(.document, Document.stableUUID(book.md5)) }
     public static let zettelVault = CloudID(.zettel, Document.stableUUID("zettel-vault"))
     public static func citation(_ key: String) -> Self { Self(.bibliography, Document.stableUUID("bib:" + key)) }
+    public static func bibliographyFile(_ filename: String) -> Self {
+        let clean = (filename as NSString).lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Self(.bibliography, Document.stableUUID("bibfile:" + clean.lowercased()))
+    }
 }
 
 struct CloudEntry: Codable, Equatable, Identifiable, Sendable {

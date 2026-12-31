@@ -157,7 +157,9 @@ struct CloudLibrary: Sendable {
         copy.indexedDeckReviews = try db.allDeckReviews()
 
         var citations: [CloudID: BibTeXEntry] = [:]
-        for file in Set(references.values).union([storage.appendingPathComponent("OpenCloud.bib")]) {
+        let citationFiles = Set(references.compactMap { id, file in isBibliographyFile(id, url: file) ? nil : file })
+            .union([storage.appendingPathComponent("OpenCloud.bib")])
+        for file in citationFiles {
             for entry in (try? entries(at: file)) ?? [] {
                 let id = CloudID.citation(entry.key)
                 if bibliography(id) == file { citations[id] = entry }
@@ -222,6 +224,12 @@ struct CloudLibrary: Sendable {
         if book.isSourceEPUB { return [source(book), Library(cloudRoot: root).source(book)] }
         #endif
         return [source(book), original(book)].compactMap { $0 }
+    }
+
+    func isBibliographyFile(_ id: CloudID, url: URL? = nil) -> Bool {
+        guard id.kind == .bibliography else { return false }
+        guard let candidate = url ?? references[id] else { return false }
+        return CloudID.bibliographyFile(candidate.lastPathComponent) == id
     }
 
     func bibliography(_ id: CloudID) -> URL {
@@ -336,7 +344,12 @@ struct CloudLibrary: Sendable {
             let id = CloudID(.deck, deck.id)
             result[id] = CloudEntry(id: id, title: deck.title, includes: members[deck.id, default: []].sorted())
         }
-        for file in Set(references.values).union([storage.appendingPathComponent("OpenCloud.bib")]) {
+        for (id, file) in references where isBibliographyFile(id, url: file) {
+            result[id] = CloudEntry(id: id, title: file.lastPathComponent)
+        }
+        let citationFiles = Set(references.compactMap { id, file in isBibliographyFile(id, url: file) ? nil : file })
+            .union([storage.appendingPathComponent("OpenCloud.bib")])
+        for file in citationFiles {
             // A disconnected external bibliography must not prevent stopping its subscription.
             guard let rows = try? entries(at: file) else { continue }
             for entry in rows {
@@ -478,6 +491,16 @@ struct CloudLibrary: Sendable {
                 }
             }
         case .bibliography:
+            if isBibliographyFile(id) {
+                let url = bibliography(id)
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                guard FileManager.default.fileExists(atPath: url.path) else { throw CloudError.changed }
+                try snapshot.record.set("file", "mode")
+                try snapshot.record.set(url.lastPathComponent, "filename")
+                try snapshot.attach(url, name: "bibfile", cached: cached)
+                return snapshot
+            }
             guard let row = try indexedCitations?[id] ?? entries(at: bibliography(id)).first(where: { CloudID.citation($0.key) == id }) else {
                 throw CloudError.changed
             }

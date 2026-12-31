@@ -617,8 +617,6 @@ struct CloudPanel: View {
     @State private var currentFolder: CloudID?
     @State private var isSelecting = false
     @State private var selectedItems = Set<CloudID>()
-    @State private var localBibFiles: [(file: URL, entries: [BibTeXEntry])] = []
-    @State private var loadingLocalBibs = false
 
     private var viewMode: ViewMode {
         get { ViewMode(rawValue: viewModeRaw) ?? .grid }
@@ -674,25 +672,6 @@ struct CloudPanel: View {
         .tooltipContainer()
         .task(id: controller.boundSpace) {
             controller.scheduleCoverBackfill()
-        }
-        .task(id: "\(controller.panelScope.rawValue)|\(controller.scopedReferenceFiles.map(\.path).joined(separator: "\n"))") {
-            guard controller.panelScope == .reference, !controller.scopedReferenceFiles.isEmpty else {
-                localBibFiles = []
-                loadingLocalBibs = false
-                return
-            }
-            let files = controller.scopedReferenceFiles
-            loadingLocalBibs = true
-            let loaded = await Task.detached(priority: .userInitiated) {
-                files.compactMap { file -> (file: URL, entries: [BibTeXEntry])? in
-                    guard let entries = try? BibTeXLibrary.load(file).entries else { return nil }
-                    return (file, entries)
-                }
-            }.value
-            if !Task.isCancelled {
-                localBibFiles = loaded
-                loadingLocalBibs = false
-            }
         }
         .onChange(of: controller.panelScope) { _, _ in
             confirming = nil
@@ -1041,16 +1020,11 @@ struct CloudPanel: View {
         guard controller.panelScope == .reference else { return ([:], [:]) }
         var map = [CloudID: URL]()
         var entries = [CloudID: CloudEntry]()
-        for group in localBibFiles {
-            for entry in group.entries {
-                let id = CloudID.citation(entry.key)
-                if map[id] == nil {
-                    map[id] = group.file
-                    entries[id] = CloudEntry(
-                        id: id,
-                        title: entry.key + (entry.title.isEmpty ? "" : " · " + entry.title)
-                    )
-                }
+        for file in controller.scopedReferenceFiles {
+            let id = CloudID.bibliographyFile(file.lastPathComponent)
+            if map[id] == nil {
+                map[id] = file
+                entries[id] = CloudEntry(id: id, title: file.lastPathComponent)
             }
         }
         return (map, entries)
@@ -1157,51 +1131,6 @@ struct CloudPanel: View {
                 .padding(.horizontal, 16)
                 sortBar
                     .padding(.horizontal, 16)
-                if scope == .reference && !localBibFiles.isEmpty {
-                    VStack(spacing: 6) {
-                        ForEach(localBibFiles, id: \.file) { group in
-                            let groupIDs = Set(group.entries.map { CloudID.citation($0.key) })
-                            let groupUnsynced = groupIDs.filter { !controller.overview.active.contains($0) }
-                            let groupSynced = groupIDs.count - groupUnsynced.count
-                            HStack(spacing: 10) {
-                                Image(systemName: "doc.text.fill")
-                                    .foregroundStyle(Color.accentColor)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(group.file.lastPathComponent)
-                                        .font(.callout.weight(.semibold))
-                                        .lineLimit(1)
-                                    Text("\(group.entries.count) \(group.entries.count == 1 ? "entry" : "entries") · \(groupSynced) synced")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer(minLength: 8)
-                                if groupUnsynced.isEmpty {
-                                    Label("All Synced", systemImage: "checkmark.circle.fill")
-                                        .font(.caption.weight(.medium))
-                                        .foregroundStyle(.green)
-                                } else {
-                                    Button {
-                                        var fileMap = [CloudID: URL]()
-                                        for id in groupUnsynced { fileMap[id] = group.file }
-                                        Task { await controller.run(.selectMany(groupUnsynced, files: fileMap)) }
-                                    } label: {
-                                        Label("Upload \(group.file.lastPathComponent)", systemImage: "arrow.up.circle")
-                                            .font(.caption.weight(.medium))
-                                            .lineLimit(1)
-                                    }
-                                    .buttonStyle(.borderedProminent)
-                                    .controlSize(.small)
-                                    .disabled(controller.userBusy)
-                                    .hoverHint("Upload all unsynced citations from \(group.file.lastPathComponent)")
-                                }
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                }
                 if let activeFolder {
                     folderNavigationBar(activeFolder, results: results)
                         .padding(.horizontal, 16)
@@ -1211,10 +1140,7 @@ struct CloudPanel: View {
                         .padding(.horizontal, 16)
                 }
                 ScrollView {
-                    if scope == .reference && loadingLocalBibs && results.isEmpty {
-                        ProgressView("Reading bibliography files…")
-                            .padding()
-                    } else if results.isEmpty {
+                    if results.isEmpty {
                         Text(scope.emptyMessage)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)

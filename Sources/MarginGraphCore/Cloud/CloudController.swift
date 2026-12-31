@@ -159,7 +159,7 @@ public enum CloudPanelScope: String, Sendable, Equatable {
         case .documents: return "No matching items"
         case .study: return "No notebooks to sync yet"
         case .review: return "No review decks to sync yet"
-        case .reference: return "No references to sync yet. Open a .bib file on the Reference page or switch to a cloud library with references."
+        case .reference: return "No .bib files to sync yet. Open a .bib file on the Reference page or download one from your cloud library."
         }
     }
 
@@ -730,7 +730,13 @@ final class CloudController {
         if overview.refreshedZettel, let db {
             NotificationCenter.default.post(name: .zettelVaultDidRefresh, object: db)
         }
-        refresh?(url, overview.refreshedNotebooks)
+        if !overview.refreshedBibliographies.isEmpty {
+            for bib in overview.refreshedBibliographies {
+                refresh?(bib, overview.refreshedNotebooks)
+            }
+        } else {
+            refresh?(url, overview.refreshedNotebooks)
+        }
     }
 
     enum Action { case sync, select(CloudID, URL?), selectMany(Set<CloudID>, files: [CloudID: URL] = [:]), stop(CloudID), remove(CloudID) }

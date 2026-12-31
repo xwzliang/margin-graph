@@ -2504,4 +2504,58 @@ extension CloudSyncTests {
         let ipadFinal = try await ipadSync.sync()
         XCTAssertNil(ipadFinal.remote[dupID])
     }
+
+    func testWholeBibFileSyncAcrossDevices() async throws {
+        try await assertWholeBibFileSync(using: MemoryCloud())
+    }
+
+    func testWholeBibFileDeltaSyncAcrossDevices() async throws {
+        try await assertWholeBibFileSync(using: MemoryCouchS3())
+    }
+
+    private func assertWholeBibFileSync(using server: any CloudDAV) async throws {
+        let mac = try fixture()
+        let ipad = try fixture()
+
+        let refsURL = mac.storage.appendingPathComponent("refs.bib")
+        let initial = """
+        @book{alpha2020,
+            title = {Alpha Book},
+            author = {Alice},
+            year = {2020}
+        }
+        """
+        try initial.write(to: refsURL, atomically: true, encoding: .utf8)
+
+        let bibID = CloudID.bibliographyFile("refs.bib")
+        let macSync = try CloudSync(library: mac, transport: server)
+        let ipadSync = try CloudSync(library: ipad, transport: server)
+
+        try await macSync.select(bibID, file: refsURL)
+        let macUp = try await macSync.sync()
+        XCTAssertTrue(macUp.verified.contains(bibID))
+        XCTAssertEqual(macUp.remote[bibID]?.title, "refs.bib")
+
+        // iPad sees refs.bib in the cloud catalog as a single file item and downloads it.
+        let ipadBefore = try await ipadSync.sync()
+        XCTAssertEqual(ipadBefore.remote[bibID]?.title, "refs.bib")
+        try await ipadSync.select(bibID)
+        let ipadDown = try await ipadSync.sync()
+        XCTAssertTrue(ipadDown.verified.contains(bibID))
+        let ipadRefsURL = ipad.storage.appendingPathComponent("refs.bib")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: ipadRefsURL.path))
+        XCTAssertTrue(ipadDown.refreshedBibliographies.contains(where: { $0.lastPathComponent == "refs.bib" }))
+        let ipadLoaded = try BibTeXLibrary.load(ipadRefsURL)
+        XCTAssertEqual(ipadLoaded.entries.first(where: { $0.key == "alpha2020" })?.title, "Alpha Book")
+
+        // iPad appends a new entry to the same synced file; Mac receives it on sync.
+        let updated = initial + "\n\n@book{beta2024,\n    title = {Beta Book},\n    author = {Bob},\n    year = {2024}\n}\n"
+        try updated.write(to: ipadRefsURL, atomically: true, encoding: .utf8)
+        _ = try await ipadSync.sync()
+
+        let macDown = try await macSync.sync()
+        XCTAssertTrue(macDown.refreshedBibliographies.contains(where: { $0.standardizedFileURL == refsURL.standardizedFileURL }))
+        let macLoaded = try BibTeXLibrary.load(refsURL)
+        XCTAssertEqual(macLoaded.entries.first(where: { $0.key == "beta2024" })?.title, "Beta Book")
+    }
 }
