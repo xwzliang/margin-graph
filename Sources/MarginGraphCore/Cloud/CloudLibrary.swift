@@ -238,6 +238,33 @@ struct CloudLibrary: Sendable {
         return CloudID.bibliographyFile(candidate.lastPathComponent) == id
     }
 
+    func accessibleBibliographyFile(_ id: CloudID, url: URL? = nil) -> URL? {
+        guard id.kind == .bibliography, let candidate = url ?? references[id],
+              CloudID.bibliographyFile(candidate.lastPathComponent) == id else { return nil }
+        let scoped = candidate.startAccessingSecurityScopedResource()
+        let exists = FileManager.default.fileExists(atPath: candidate.path)
+        if scoped { candidate.stopAccessingSecurityScopedResource() }
+        if exists { return candidate }
+        let fallback = storage.appendingPathComponent(candidate.lastPathComponent)
+        if fallback.standardizedFileURL != candidate.standardizedFileURL,
+           FileManager.default.fileExists(atPath: fallback.path) {
+            return fallback
+        }
+        return nil
+    }
+
+    func resolvedBibliographyTarget(_ id: CloudID, filename: String) -> URL {
+        let safeName = (filename as NSString).lastPathComponent
+        let fallback = storage.appendingPathComponent(safeName)
+        guard let candidate = references[id] else { return fallback }
+        if candidate.standardizedFileURL == fallback.standardizedFileURL { return fallback }
+        let scoped = candidate.startAccessingSecurityScopedResource()
+        let accessible = FileManager.default.fileExists(atPath: candidate.path)
+            || FileManager.default.isWritableFile(atPath: candidate.deletingLastPathComponent().path)
+        if scoped { candidate.stopAccessingSecurityScopedResource() }
+        return accessible ? candidate : fallback
+    }
+
     func bibliography(_ id: CloudID) -> URL {
         references[id] ?? storage.appendingPathComponent("OpenCloud.bib")
     }
@@ -351,7 +378,8 @@ struct CloudLibrary: Sendable {
             result[id] = CloudEntry(id: id, title: deck.title, includes: members[deck.id, default: []].sorted())
         }
         for (id, file) in references where isBibliographyFile(id, url: file) {
-            result[id] = CloudEntry(id: id, title: file.lastPathComponent)
+            guard let accessible = accessibleBibliographyFile(id, url: file) else { continue }
+            result[id] = CloudEntry(id: id, title: accessible.lastPathComponent)
         }
         let citationFiles = Set(references.compactMap { id, file in isBibliographyFile(id, url: file) ? nil : file })
             .union([storage.appendingPathComponent("OpenCloud.bib")])
@@ -498,12 +526,9 @@ struct CloudLibrary: Sendable {
             }
         case .bibliography:
             if isBibliographyFile(id) {
-                let url = bibliography(id)
+                guard let url = accessibleBibliographyFile(id) else { return nil }
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                guard FileManager.default.fileExists(atPath: url.path) else {
-                    throw CloudError.changedBecause("bibfile-missing:\(url.lastPathComponent)")
-                }
                 try snapshot.record.set("file", "mode")
                 try snapshot.record.set(url.lastPathComponent, "filename")
                 try snapshot.attach(url, name: "bibfile", cached: cached)

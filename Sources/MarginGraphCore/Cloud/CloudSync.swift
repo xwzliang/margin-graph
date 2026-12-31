@@ -156,7 +156,20 @@ actor CloudSync {
             verified: saved.verified,
             downloaded: saved.downloaded
         )
-        library.references = saved.references
+        var healedRefs = saved.references
+        for (id, url) in saved.references where library.isBibliographyFile(id, url: url) {
+            let scoped = url.startAccessingSecurityScopedResource()
+            let exists = FileManager.default.fileExists(atPath: url.path)
+            if scoped { url.stopAccessingSecurityScopedResource() }
+            if !exists {
+                let fallback = library.storage.appendingPathComponent(url.lastPathComponent)
+                if FileManager.default.fileExists(atPath: fallback.path) {
+                    healedRefs[id] = fallback
+                }
+            }
+        }
+        state.references = healedRefs
+        library.references = healedRefs
         self.library = library
         try? library.db.ensureCloudDirtyTracking()
     }
@@ -1071,7 +1084,8 @@ actor CloudSync {
                 snapshot = try source.capture(id, catalog: local, cached: verify ? [:] : base?.stamps ?? [:])
             }
             var projection = snapshot?.record
-            if snapshot == nil, state.references[id] != nil {
+            if snapshot == nil, state.references[id] != nil,
+               !(library.isBibliographyFile(id) && remote[id]?.digest.isEmpty == false) {
                 throw CloudError.invalid("A selected bibliography entry is unavailable. Reopen its file or stop syncing the entry.")
             }
             let missing = snapshot?.missingNotebookImages ?? []
@@ -1229,7 +1243,7 @@ actor CloudSync {
                                (try? plan.merged.read("mode") as String) == "file",
                                let filename: String = try? plan.merged.read("filename") {
                                 let safeName = (filename as NSString).lastPathComponent
-                                let targetURL = library.references[plan.id] ?? library.storage.appendingPathComponent(safeName)
+                                let targetURL = library.resolvedBibliographyTarget(plan.id, filename: safeName)
                                 library.references[plan.id] = targetURL
                                 state.references[plan.id] = targetURL
                             }
@@ -1313,7 +1327,7 @@ actor CloudSync {
                   (try? plan.merged.read("mode") as String) == "file",
                   let filename: String = try? plan.merged.read("filename") else { return nil }
             let safeName = (filename as NSString).lastPathComponent
-            return library.references[plan.id] ?? library.storage.appendingPathComponent(safeName)
+            return library.resolvedBibliographyTarget(plan.id, filename: safeName)
         }
         return result
     }
@@ -1649,7 +1663,8 @@ actor CloudSync {
             let base = try self.base(id)
             let snapshot = try source.capture(id, catalog: local, cached: verify ? [:] : base?.stamps ?? [:])
             var projection = snapshot?.record
-            if snapshot == nil, state.references[id] != nil {
+            if snapshot == nil, state.references[id] != nil,
+               !(library.isBibliographyFile(id) && remote[id]?.digest.isEmpty == false) {
                 throw CloudError.invalid("A selected bibliography entry is unavailable. Reopen its file or stop syncing the entry.")
             }
             let missing = snapshot?.missingNotebookImages ?? []
@@ -1911,7 +1926,7 @@ actor CloudSync {
                                (try? plan.merged.read("mode") as String) == "file",
                                let filename: String = try? plan.merged.read("filename") {
                                 let safeName = (filename as NSString).lastPathComponent
-                                let targetURL = library.references[plan.id] ?? library.storage.appendingPathComponent(safeName)
+                                let targetURL = library.resolvedBibliographyTarget(plan.id, filename: safeName)
                                 library.references[plan.id] = targetURL
                                 state.references[plan.id] = targetURL
                             }
@@ -2026,7 +2041,7 @@ actor CloudSync {
                   (try? plan.merged.read("mode") as String) == "file",
                   let filename: String = try? plan.merged.read("filename") else { return nil }
             let safeName = (filename as NSString).lastPathComponent
-            return library.references[plan.id] ?? library.storage.appendingPathComponent(safeName)
+            return library.resolvedBibliographyTarget(plan.id, filename: safeName)
         }
         return result
     }

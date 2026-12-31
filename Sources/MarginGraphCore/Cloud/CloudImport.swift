@@ -82,7 +82,7 @@ extension CloudLibrary {
                 guard let source = assets[asset.digest], try source.digest() == asset.digest else {
                     throw CloudError.invalid("Missing or damaged cloud bibliography file.")
                 }
-                let url = references[id] ?? storage.appendingPathComponent(safeName)
+                let url = resolvedBibliographyTarget(id, filename: safeName)
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

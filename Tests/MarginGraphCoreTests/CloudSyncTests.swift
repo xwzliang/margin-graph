@@ -2657,5 +2657,14 @@ extension CloudSyncTests {
         XCTAssertFalse(ipadQuiet.changed)
         XCTAssertTrue(macQuiet.verified.contains(bibID))
         XCTAssertTrue(ipadQuiet.verified.contains(bibID))
+
+        // Removing the local .bib copy (e.g. stale iOS container path or expired Files grant)
+        // must NOT throw bibfile-missing; it self-heals by re-downloading refs.bib and its links.
+        try FileManager.default.removeItem(at: ipadRefsURL)
+        let healed = try await ipadSync.sync()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: ipadRefsURL.path))
+        XCTAssertTrue(healed.verified.contains(bibID))
+        XCTAssertEqual(try ipad.db.referenceStudyLink(bibliography: ipadRefsURL, key: "Kahneman_2011_Thinking"),
+                       .init(topicID: topicB.id, bookMD5: bookB.md5))
     }
 }
