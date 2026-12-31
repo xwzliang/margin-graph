@@ -16,76 +16,90 @@ struct LibraryManagementView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Header
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "books.vertical.fill")
-                            .font(.system(size: 16))
-                            .foregroundStyle(Color.accentColor)
-                        Text("Manage Libraries")
-                            .font(.system(size: 16, weight: .bold))
+        let isLoading = model.isLoadingLibrary
+        ZStack {
+            VStack(spacing: 0) {
+                // Header
+                HStack(alignment: .center) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "books.vertical.fill")
+                                .font(.system(size: 16))
+                                .foregroundStyle(Color.accentColor)
+                            Text("Manage Libraries")
+                                .font(.system(size: 16, weight: .bold))
+                        }
+                        Text("Give short aliases, choose your startup default library, and manage external backups.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
                     }
-                    Text("Give short aliases, choose your startup default library, and manage external backups.")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
+                    Spacer()
 
-                Button {
-                    model.openMarginNoteBackupPicker { selectedURL in
-                        _ = libraryManager.addOrUpdateLibrary(path: selectedURL.path)
-                        Task { @MainActor in
-                            await model.openMarginNoteBackup(at: selectedURL)
+                    Button {
+                        model.openMarginNoteBackupPicker { selectedURL in
+                            _ = libraryManager.addOrUpdateLibrary(path: selectedURL.path)
+                            Task { @MainActor in
+                                await model.openMarginNoteBackup(at: selectedURL)
+                            }
+                        }
+                    } label: {
+                        Label("Add Library…", systemImage: "plus")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(isLoading)
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
+                .background(Color(NSColor.windowBackgroundColor))
+
+                Divider()
+
+                // Library List
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(libraryManager.libraries) { entry in
+                            let isCurrent = entry.isBuiltIn
+                                ? !model.isExternalDatabase
+                                : (model.isExternalDatabase && libraryManager.isLibrary(entry: entry, matchesPath: model.activeDatabaseURL?.path ?? ""))
+
+                            libraryRow(entry: entry, isCurrent: isCurrent, isLoading: isLoading)
                         }
                     }
-                } label: {
-                    Label("Add Library…", systemImage: "plus")
-                        .font(.system(size: 12, weight: .medium))
+                    .padding(16)
                 }
-                .buttonStyle(.borderedProminent)
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 16)
-            .background(Color(NSColor.windowBackgroundColor))
+                .background(Color(NSColor.controlBackgroundColor).opacity(0.5))
 
-            Divider()
+                Divider()
 
-            // Library List
-            ScrollView {
-                VStack(spacing: 8) {
-                    ForEach(libraryManager.libraries) { entry in
-                        let isCurrent = entry.isBuiltIn
-                            ? !model.isExternalDatabase
-                            : (model.isExternalDatabase && libraryManager.isLibrary(entry: entry, matchesPath: model.activeDatabaseURL?.path ?? ""))
-
-                        libraryRow(entry: entry, isCurrent: isCurrent)
+                // Footer
+                HStack {
+                    Text("\(libraryManager.libraries.count) \(libraryManager.libraries.count == 1 ? "library" : "libraries") registered")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Done") {
+                        dismiss()
                     }
+                    .keyboardShortcut(.defaultAction)
+                    .controlSize(.regular)
+                    .disabled(isLoading)
                 }
-                .padding(16)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .background(Color(NSColor.windowBackgroundColor))
             }
-            .background(Color(NSColor.controlBackgroundColor).opacity(0.5))
 
-            Divider()
-
-            // Footer
-            HStack {
-                Text("\(libraryManager.libraries.count) \(libraryManager.libraries.count == 1 ? "library" : "libraries") registered")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button("Done") {
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction)
-                .controlSize(.regular)
+            if isLoading {
+                LibraryLoadingOverlay(
+                    message: model.databaseOpeningStatus.isEmpty ? "Loading library..." : model.databaseOpeningStatus
+                )
+                .transition(.opacity)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
-            .background(Color(NSColor.windowBackgroundColor))
         }
         .frame(width: LibraryPanelLayout.width, height: LibraryPanelLayout.height)
+        .clipped()
+        .animation(.easeInOut(duration: 0.15), value: isLoading)
         .alert("Database Error", isPresented: Binding(
             get: { model.databaseErrorMessage != nil },
             set: { if !$0 { model.databaseErrorMessage = nil } }
@@ -97,7 +111,10 @@ struct LibraryManagementView: View {
     }
 
     @ViewBuilder
-    private func libraryRow(entry: LibraryEntry, isCurrent: Bool) -> some View {
+    private func libraryRow(entry: LibraryEntry, isCurrent: Bool, isLoading: Bool) -> some View {
+        let isOpeningThis = !entry.isBuiltIn
+            && isLoading
+            && (model.openingLibraryPath.map { libraryManager.isLibrary(entry: entry, matchesPath: $0) } ?? false)
         HStack(alignment: .top, spacing: 12) {
             // Icon
             ZStack {
@@ -190,6 +207,7 @@ struct LibraryManagementView: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .disabled(isLoading)
                         .hoverHint("Set or edit short alias name for this library")
                     }
 
@@ -202,17 +220,28 @@ struct LibraryManagementView: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .disabled(isLoading)
                     }
 
                     if !isCurrent {
                         Button {
                             switchToLibrary(entry: entry)
                         } label: {
-                            Label("Open Library", systemImage: "arrow.right.circle")
-                                .font(.system(size: 11))
+                            if isOpeningThis {
+                                HStack(spacing: 5) {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                    Text("Opening…")
+                                        .font(.system(size: 11))
+                                }
+                            } else {
+                                Label("Open Library", systemImage: "arrow.right.circle")
+                                    .font(.system(size: 11))
+                            }
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
+                        .disabled(isLoading)
                     }
 
                     if !entry.isBuiltIn && FileManager.default.fileExists(atPath: entry.path) {
@@ -224,6 +253,7 @@ struct LibraryManagementView: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .disabled(isLoading)
                         .hoverHint("Show in Finder")
                     }
 
@@ -236,6 +266,7 @@ struct LibraryManagementView: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .disabled(isLoading)
                         .hoverHint("Remove library from list")
                     }
                 }

@@ -412,7 +412,9 @@ final class AppModel: ObservableObject {
     private var externalLibraryDirectory: URL?
     @Published var isExternalDatabase: Bool = false
     @Published var isOpeningDatabase: Bool = false
-    private var isProbingDatabase: Bool = false
+    @Published private(set) var isProbingDatabase: Bool = false
+    @Published private(set) var openingLibraryPath: String? = nil
+    var isLoadingLibrary: Bool { isOpeningDatabase || isProbingDatabase }
     @Published private(set) var isImportingMarginNote = false
     @Published var isExportingDocument: Bool = false
     @Published var databaseOpeningStatus: String = ""
@@ -1713,10 +1715,15 @@ final class AppModel: ObservableObject {
     func openMarginNoteBackup(at requestedURL: URL, startupLibrary: LibraryEntry? = nil, alreadyOpening: Bool = false) async {
         guard !isImportingMarginNote, alreadyOpening || (!isOpeningDatabase && !isProbingDatabase) else { return }
         isProbingDatabase = true
+        openingLibraryPath = requestedURL.path
+        if databaseOpeningStatus.isEmpty {
+            databaseOpeningStatus = "Loading library..."
+        }
         var openedExternal = false
         defer {
             isProbingDatabase = false
             isOpeningDatabase = false
+            openingLibraryPath = nil
             databaseOpeningStatus = ""
             if alreadyOpening && !openedExternal && !isExternalDatabase {
                 reloadLibrary()
@@ -5265,27 +5272,13 @@ struct MarginGraphApp: App {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
 
-                if model.isOpeningDatabase || model.isImportingMarginNote || model.isExportingDocument || model.isExportingOrg || model.pdfUpdateStatus != nil {
-                    ZStack {
-                        Color.black.opacity(0.35)
-                            .ignoresSafeArea()
-                        VStack(spacing: 16) {
-                            ProgressView()
-                                .controlSize(.large)
-                            Text(model.pdfUpdateStatus ?? (model.isExportingOrg ? "Preparing literature note…" :
+                if model.isLoadingLibrary || model.isImportingMarginNote || model.isExportingDocument || model.isExportingOrg || model.pdfUpdateStatus != nil {
+                    LibraryLoadingOverlay(
+                        message: model.pdfUpdateStatus ?? (model.isExportingOrg ? "Preparing literature note…" :
                                  model.isExportingDocument ? "Exporting PDF and notes…" :
                                  model.isImportingMarginNote ? "Importing MarginNote notes…" :
-                                 (model.databaseOpeningStatus.isEmpty ? "Loading library..." : model.databaseOpeningStatus)))
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundColor(.white)
-                        }
-                        .padding(28)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12)
-                                .fill(Color(white: 0.15).opacity(0.94))
-                                .shadow(color: .black.opacity(0.4), radius: 16, x: 0, y: 6)
-                        )
-                    }
+                                 (model.databaseOpeningStatus.isEmpty ? "Loading library..." : model.databaseOpeningStatus))
+                    )
                     .zIndex(999)
                 }
 

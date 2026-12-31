@@ -46,6 +46,38 @@ public struct LibraryStatusBadges: View {
     }
 }
 
+public struct LibraryLoadingOverlay: View {
+    private let message: String
+
+    public init(message: String) {
+        self.message = message
+    }
+
+    public var body: some View {
+        ZStack {
+            Color.black.opacity(0.35)
+                .ignoresSafeArea()
+            VStack(spacing: 16) {
+                ProgressView()
+                    .controlSize(.large)
+                Text(message)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.white)
+            }
+            .environment(\.colorScheme, .dark)
+            .padding(28)
+            .background(
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(Color(white: 0.15).opacity(0.94))
+                    .shadow(color: .black.opacity(0.4), radius: 16, x: 0, y: 6)
+            )
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.updatesFrequently)
+    }
+}
+
 public enum ShelfMenuLayout {
     public static let width: CGFloat = 335
     public static let sidebarInset = MarginNoteTheme.sidebarWidth + 6
