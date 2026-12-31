@@ -152,6 +152,43 @@ public extension Database {
             try requireDone(statement)
         }
     }
+
+    /// Re-keys study links whose old bibliography file path no longer exists on disk
+    /// (for example after an iOS container UUID shift) to the canonical resolved URL,
+    /// without touching links belonging to other existing files that share the same name.
+    func reconcileReferenceStudyLinkPaths(for canonicalURL: URL) throws {
+        let canonicalPath = canonicalURL.standardizedFileURL.path
+        let targetName = canonicalURL.lastPathComponent.lowercased()
+        guard !targetName.isEmpty else { return }
+        let fm = FileManager.default
+        let stale = try referenceStudyLinks().filter { link in
+            guard link.bibliographyPath != canonicalPath else { return false }
+            guard (link.bibliographyPath as NSString).lastPathComponent.lowercased() == targetName else { return false }
+            return !fm.fileExists(atPath: link.bibliographyPath)
+        }
+        guard !stale.isEmpty else { return }
+        for link in stale {
+            try withStatement("""
+                INSERT OR IGNORE INTO reference_study_links (bibliography_path, citation_key, topic_id, book_md5, pinned)
+                VALUES (?, ?, ?, ?, ?)
+                """) { statement in
+                bind(canonicalPath, to: 1, in: statement)
+                bind(link.citationKey, to: 2, in: statement)
+                bind(link.topicID.uuidString, to: 3, in: statement)
+                if let md5 = link.bookMD5 { bind(md5, to: 4, in: statement) }
+                else { sqlite3_bind_null(statement, 4) }
+                bind(link.pinned ? 1 : 0, to: 5, in: statement)
+                try requireDone(statement)
+            }
+            try withStatement("""
+                DELETE FROM reference_study_links WHERE bibliography_path = ? AND citation_key = ?
+                """) { statement in
+                bind(link.bibliographyPath, to: 1, in: statement)
+                bind(link.citationKey, to: 2, in: statement)
+                try requireDone(statement)
+            }
+        }
+    }
 }
 
 public enum ReferenceStudyMatcher {

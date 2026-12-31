@@ -2667,4 +2667,66 @@ extension CloudSyncTests {
         XCTAssertEqual(try ipad.db.referenceStudyLink(bibliography: ipadRefsURL, key: "Kahneman_2011_Thinking"),
                        .init(topicID: topicB.id, bookMD5: bookB.md5))
     }
+
+    func testManagedBibPathAndStudyLinksSurviveContainerRelocation() async throws {
+        let server = MemoryCouchS3()
+        let mac = try fixture()
+        let oldContainer = FileManager.default.temporaryDirectory.appendingPathComponent("mg-old-\(UUID().uuidString)")
+        let newContainer = FileManager.default.temporaryDirectory.appendingPathComponent("mg-new-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: oldContainer, withIntermediateDirectories: true)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: oldContainer)
+            try? FileManager.default.removeItem(at: newContainer)
+        }
+
+        let book = try addBook("Container Shift Book", to: mac)
+        let topic = Topic(title: book.title, bookMD5List: [book.md5])
+        try mac.db.insertTopic(topic)
+        let macRefs = mac.storage.appendingPathComponent("refs.bib")
+        try "@book{shift2026, title={Shift Book}, year={2026}}\n".write(to: macRefs, atomically: true, encoding: .utf8)
+        try mac.db.saveReferenceStudyLink(.init(topicID: topic.id, bookMD5: book.md5),
+                                          bibliography: macRefs, key: "shift2026", pinned: true)
+
+        let bookID = CloudID.book(book)
+        let bibID = CloudID.bibliographyFile("refs.bib")
+        let macSync = try CloudSync(library: mac, transport: server)
+        try await macSync.select(bookID)
+        try await macSync.select(bibID, file: macRefs)
+        _ = try await macSync.sync()
+
+        // iPad downloads into oldContainer/refs.bib and records managedReferences + study link.
+        let ipadDB = try Database(inMemory: true)
+        let ipadOldLib = CloudLibrary(db: ipadDB, storage: oldContainer, media: oldContainer.appendingPathComponent("images"))
+        let ipadOldSync = try CloudSync(library: ipadOldLib, transport: server)
+        try await ipadOldSync.select(bookID)
+        try await ipadOldSync.select(bibID)
+        _ = try await ipadOldSync.sync()
+
+        let oldRefsURL = oldContainer.appendingPathComponent("refs.bib")
+        XCTAssertEqual(try ipadDB.referenceStudyLink(bibliography: oldRefsURL, key: "shift2026"),
+                       .init(topicID: topic.id, bookMD5: book.md5))
+
+        // Unrelated existing refs.bib in another folder must NOT be touched during reconciliation.
+        let otherDir = FileManager.default.temporaryDirectory.appendingPathComponent("mg-other-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: otherDir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: otherDir) }
+        let otherRefs = otherDir.appendingPathComponent("refs.bib")
+        try "@book{other2026, title={Other}, year={2026}}\n".write(to: otherRefs, atomically: true, encoding: .utf8)
+        try ipadDB.saveReferenceStudyLink(.init(topicID: topic.id, bookMD5: book.md5),
+                                          bibliography: otherRefs, key: "other2026", pinned: true)
+
+        // Simulate an iOS app container UUID shift by moving the entire storage folder.
+        try FileManager.default.moveItem(at: oldContainer, to: newContainer)
+        let newRefsURL = newContainer.appendingPathComponent("refs.bib")
+        let ipadNewLib = CloudLibrary(db: ipadDB, storage: newContainer, media: newContainer.appendingPathComponent("images"))
+        let ipadNewSync = try CloudSync(library: ipadNewLib, transport: server)
+        let synced = try await ipadNewSync.sync()
+
+        XCTAssertTrue(synced.verified.contains(bibID))
+        XCTAssertEqual(try ipadDB.referenceStudyLink(bibliography: newRefsURL, key: "shift2026"),
+                       .init(topicID: topic.id, bookMD5: book.md5))
+        XCTAssertNil(try ipadDB.referenceStudyLink(bibliography: oldRefsURL, key: "shift2026"))
+        XCTAssertEqual(try ipadDB.referenceStudyLink(bibliography: otherRefs, key: "other2026"),
+                       .init(topicID: topic.id, bookMD5: book.md5))
+    }
 }

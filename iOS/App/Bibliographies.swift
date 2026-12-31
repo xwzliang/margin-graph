@@ -166,6 +166,26 @@ struct BibliographyFile: Sendable {
     }
   }
 
+  /// Keeps the Reference tab aligned with the canonical file updated by Cloud Sync.
+  /// Replaces a stale/inaccessible tab sharing the same filename instead of duplicating it.
+  func reloadFromCloud(_ url: URL) async throws {
+    if let match = tabs.first(where: { (try? $0.resolve(urls[$0.id]).standardizedFileURL) == url.standardizedFileURL }) {
+      if active == match.id || file?.url.standardizedFileURL == url.standardizedFileURL {
+        try await open(url, replacing: match.id)
+      }
+      return
+    }
+    let staleSameName = tabs.first { tab in
+      guard tab.name.lowercased() == url.lastPathComponent.lowercased() else { return false }
+      guard let resolved = try? tab.resolve(urls[tab.id]) else { return true }
+      let scoped = resolved.startAccessingSecurityScopedResource()
+      let exists = FileManager.default.fileExists(atPath: resolved.path)
+      if scoped { resolved.stopAccessingSecurityScopedResource() }
+      return !exists
+    }
+    try await open(url, replacing: staleSameName?.id)
+  }
+
   func open(_ url: URL, replacing id: UUID? = nil) async throws {
     let (target, loaded) = try await loadTab(url, replacing: id)
     active = target

@@ -124,8 +124,8 @@ struct MobileApp: App {
       for id in topics { self.notebookChanges.send((id, ObjectIdentifier(self))) }
       Task {
         do {
-          if let file, !self.bibliographies.contains(file) {
-            try await self.bibliographies.open(file)
+          if let file {
+            try await self.bibliographies.reloadFromCloud(file)
           } else if let current = self.bibliographies.file {
             try await self.bibliographies.open(current.url)
           }

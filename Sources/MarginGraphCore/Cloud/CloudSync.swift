@@ -49,6 +49,10 @@ private struct Subscriptions: Codable {
     var downloaded: Set<CloudID> = []
     var verified: Set<CloudID> = []
     var references: [CloudID: URL] = [:]
+    /// Filenames stored inside `library.storage` (independent of absolute container UUIDs).
+    var managedReferences: [CloudID: String]?
+    /// Security-scoped bookmarks for external `.bib` files (survives iOS relaunches / macOS sandbox).
+    var referenceBookmarks: [CloudID: Data]?
     var remote: [CloudID: CloudEntry] = [:]
     var lastSeq: String?
     var dirtyCursor: Int64?
@@ -58,6 +62,7 @@ private struct Subscriptions: Codable {
 
     enum CodingKeys: CodingKey {
         case writer, selected, excluded, downloaded, verified, references, remote, conflicts
+        case managedReferences, referenceBookmarks
         case lastSeq, dirtyCursor, remoteRevs, pendingUploads
     }
 }
@@ -126,6 +131,7 @@ actor CloudSync {
     private var baseCache: [CloudID: MergeBase] = [:]
     private var latestOverview: CloudOverview?
     private var referenceStamps: [CloudID: (size: Int64, modified: Date?)] = [:]
+    private var scopedReferenceURLs: [CloudID: URL] = [:]
     private var attemptedCoverBackfills = Set<CloudID>()
     private var backfillingCovers = false
     private var running = false
@@ -156,22 +162,123 @@ actor CloudSync {
             verified: saved.verified,
             downloaded: saved.downloaded
         )
-        var healedRefs = saved.references
-        for (id, url) in saved.references where library.isBibliographyFile(id, url: url) {
-            let scoped = url.startAccessingSecurityScopedResource()
-            let exists = FileManager.default.fileExists(atPath: url.path)
-            if scoped { url.stopAccessingSecurityScopedResource() }
-            if !exists {
-                let fallback = library.storage.appendingPathComponent(url.lastPathComponent)
-                if FileManager.default.fileExists(atPath: fallback.path) {
-                    healedRefs[id] = fallback
+        var resolvedRefs: [CloudID: URL] = [:]
+        var managed = saved.managedReferences ?? [:]
+        var bookmarks = saved.referenceBookmarks ?? [:]
+        var activeScopes: [CloudID: URL] = [:]
+        var stateNeedsSave = false
+
+        // 1. Resolve container-relative managed `.bib` files first (immune to container UUID shifts).
+        for (id, filename) in managed where id.kind == .bibliography {
+            let safeName = (filename as NSString).lastPathComponent
+            guard !safeName.isEmpty, CloudID.bibliographyFile(safeName) == id else { continue }
+            let target = library.storage.appendingPathComponent(safeName)
+            resolvedRefs[id] = target
+            if FileManager.default.fileExists(atPath: target.path) {
+                try? library.db.reconcileReferenceStudyLinkPaths(for: target)
+            }
+            if saved.references[id]?.standardizedFileURL != target.standardizedFileURL {
+                stateNeedsSave = true
+            }
+        }
+
+        // 2. Resolve persistent security-scoped bookmarks for external `.bib` files.
+        for (id, data) in bookmarks where id.kind == .bibliography && resolvedRefs[id] == nil {
+            if let resolved = CloudLibrary.resolveReferenceBookmark(data) {
+                if resolved.url.startAccessingSecurityScopedResource() {
+                    activeScopes[id] = resolved.url
+                }
+                if let refreshed = resolved.refreshed {
+                    bookmarks[id] = refreshed
+                    stateNeedsSave = true
+                }
+                resolvedRefs[id] = resolved.url
+                if FileManager.default.fileExists(atPath: resolved.url.path) {
+                    try? library.db.reconcileReferenceStudyLinkPaths(for: resolved.url)
+                }
+                if saved.references[id]?.standardizedFileURL != resolved.url.standardizedFileURL {
+                    stateNeedsSave = true
                 }
             }
         }
-        state.references = healedRefs
-        library.references = healedRefs
+
+        // 3. Migrate legacy raw `saved.references` entries transparently.
+        for (id, url) in saved.references where resolvedRefs[id] == nil {
+            if library.isBibliographyFile(id, url: url) {
+                let fallback = library.storage.appendingPathComponent(url.lastPathComponent)
+                let isInManagedLocation = library.isManagedReference(url)
+                    || url.path.contains("/MarginGraph/Cloud/")
+                if isInManagedLocation && FileManager.default.fileExists(atPath: fallback.path) {
+                    managed[id] = fallback.lastPathComponent
+                    resolvedRefs[id] = fallback
+                    try? library.db.reconcileReferenceStudyLinkPaths(for: fallback)
+                    stateNeedsSave = true
+                    continue
+                }
+                let scoped = url.startAccessingSecurityScopedResource()
+                let exists = FileManager.default.fileExists(atPath: url.path)
+                if exists {
+                    if scoped { activeScopes[id] = url }
+                    resolvedRefs[id] = url
+                    if let bookmark = CloudLibrary.makeReferenceBookmark(for: url) {
+                        bookmarks[id] = bookmark
+                        stateNeedsSave = true
+                    }
+                    continue
+                }
+                if scoped { url.stopAccessingSecurityScopedResource() }
+                if FileManager.default.fileExists(atPath: fallback.path) {
+                    managed[id] = fallback.lastPathComponent
+                    resolvedRefs[id] = fallback
+                    try? library.db.reconcileReferenceStudyLinkPaths(for: fallback)
+                    stateNeedsSave = true
+                } else {
+                    resolvedRefs[id] = url
+                }
+            } else {
+                resolvedRefs[id] = url
+            }
+        }
+
+        state.references = resolvedRefs
+        state.managedReferences = managed.isEmpty ? nil : managed
+        state.referenceBookmarks = bookmarks.isEmpty ? nil : bookmarks
+        library.references = resolvedRefs
+        scopedReferenceURLs = activeScopes
         self.library = library
+        if stateNeedsSave { try? CloudRecord.encode(state).write(to: url, options: .atomic) }
         try? library.db.ensureCloudDirtyTracking()
+    }
+
+    deinit {
+        for url in scopedReferenceURLs.values {
+            url.stopAccessingSecurityScopedResource()
+        }
+    }
+
+    private func recordReferenceLocation(_ id: CloudID, url: URL) {
+        guard id.kind == .bibliography else { return }
+        if let old = scopedReferenceURLs.removeValue(forKey: id), old.standardizedFileURL != url.standardizedFileURL {
+            old.stopAccessingSecurityScopedResource()
+        }
+        library.references[id] = url
+        state.references[id] = url
+        var managed = state.managedReferences ?? [:]
+        var bookmarks = state.referenceBookmarks ?? [:]
+        if library.isManagedReference(url) {
+            managed[id] = url.lastPathComponent
+            bookmarks.removeValue(forKey: id)
+        } else {
+            managed.removeValue(forKey: id)
+            if url.startAccessingSecurityScopedResource() {
+                scopedReferenceURLs[id] = url
+            }
+            if let data = CloudLibrary.makeReferenceBookmark(for: url) {
+                bookmarks[id] = data
+            }
+        }
+        state.managedReferences = managed.isEmpty ? nil : managed
+        state.referenceBookmarks = bookmarks.isEmpty ? nil : bookmarks
     }
 
     var supportsLiveChanges: Bool { transport is any DeltaCloudTransport }
@@ -484,8 +591,7 @@ actor CloudSync {
     func select(_ id: CloudID, file: URL? = nil) throws {
         guard !running else { throw CloudError.changedBecause("already-running") }
         if let file, id.kind == .bibliography {
-            library.references[id] = file
-            state.references[id] = file
+            recordReferenceLocation(id, url: file)
         }
         state.selected.insert(id)
         let included = CloudOverview.expand([id], in: state.remote, skipping: [])
@@ -499,8 +605,7 @@ actor CloudSync {
         let included = CloudOverview.expand(ids, in: state.remote, skipping: [])
         for id in ids {
             if let file = files[id], id.kind == .bibliography {
-                library.references[id] = file
-                state.references[id] = file
+                recordReferenceLocation(id, url: file)
             }
             state.selected.insert(id)
         }
@@ -1244,8 +1349,7 @@ actor CloudSync {
                                let filename: String = try? plan.merged.read("filename") {
                                 let safeName = (filename as NSString).lastPathComponent
                                 let targetURL = library.resolvedBibliographyTarget(plan.id, filename: safeName)
-                                library.references[plan.id] = targetURL
-                                state.references[plan.id] = targetURL
+                                recordReferenceLocation(plan.id, url: targetURL)
                             }
                         }
                     }
@@ -1927,8 +2031,7 @@ actor CloudSync {
                                let filename: String = try? plan.merged.read("filename") {
                                 let safeName = (filename as NSString).lastPathComponent
                                 let targetURL = library.resolvedBibliographyTarget(plan.id, filename: safeName)
-                                library.references[plan.id] = targetURL
-                                state.references[plan.id] = targetURL
+                                recordReferenceLocation(plan.id, url: targetURL)
                             }
                         }
                     }
@@ -2302,8 +2405,9 @@ extension CloudSync {
         for id in local.keys where id.kind == .folder {
             local[id]?.includes.removeAll { missing.contains($0) && remote[$0] == nil }
         }
-        library.references.merge(references) { _, new in new }
-        state.references = library.references
+        for (id, url) in references {
+            recordReferenceLocation(id, url: url)
+        }
         state.selected.subtract(missing)
         state.excluded.formUnion(missing)
         state.verified.subtract(missing)

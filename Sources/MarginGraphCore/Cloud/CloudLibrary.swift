@@ -238,6 +238,35 @@ struct CloudLibrary: Sendable {
         return CloudID.bibliographyFile(candidate.lastPathComponent) == id
     }
 
+    func isManagedReference(_ url: URL) -> Bool {
+        url.deletingLastPathComponent().standardizedFileURL == storage.standardizedFileURL
+    }
+
+    static func makeReferenceBookmark(for url: URL) -> Data? {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        #if os(macOS)
+        return try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+        #else
+        return try? url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+        #endif
+    }
+
+    static func resolveReferenceBookmark(_ data: Data) -> (url: URL, refreshed: Data?)? {
+        var stale = false
+        #if os(macOS)
+        let options: URL.BookmarkResolutionOptions = [.withSecurityScope, .withoutUI]
+        #else
+        let options: URL.BookmarkResolutionOptions = [.withoutUI]
+        #endif
+        guard let url = try? URL(resolvingBookmarkData: data, options: options, relativeTo: nil,
+                                 bookmarkDataIsStale: &stale) else {
+            return nil
+        }
+        let refreshed = stale ? makeReferenceBookmark(for: url) : nil
+        return (url, refreshed)
+    }
+
     func accessibleBibliographyFile(_ id: CloudID, url: URL? = nil) -> URL? {
         guard id.kind == .bibliography, let candidate = url ?? references[id],
               CloudID.bibliographyFile(candidate.lastPathComponent) == id else { return nil }
