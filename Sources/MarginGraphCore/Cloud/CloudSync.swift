@@ -477,10 +477,14 @@ actor CloudSync {
         try save()
     }
 
-    func select(_ ids: Set<CloudID>) throws {
+    func select(_ ids: Set<CloudID>, files: [CloudID: URL] = [:]) throws {
         guard !running else { throw CloudError.changed }
         let included = CloudOverview.expand(ids, in: state.remote, skipping: [])
         for id in ids {
+            if let file = files[id], id.kind == .bibliography {
+                library.references[id] = file
+                state.references[id] = file
+            }
             state.selected.insert(id)
         }
         state.excluded.subtract(included)

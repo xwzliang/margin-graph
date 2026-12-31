@@ -130,6 +130,53 @@ private struct PickerFixture: CloudDAV {
 }
 #endif
 
+public enum CloudPanelScope: String, Sendable, Equatable {
+    case documents
+    case study
+    case review
+    case reference
+
+    public var title: String {
+        switch self {
+        case .documents: return "Documents"
+        case .study: return "Study Notebooks"
+        case .review: return "Review Decks"
+        case .reference: return "References"
+        }
+    }
+
+    public var searchPlaceholder: String {
+        switch self {
+        case .documents: return "Search titles"
+        case .study: return "Search notebooks"
+        case .review: return "Search decks"
+        case .reference: return "Search references"
+        }
+    }
+
+    public var emptyMessage: String {
+        switch self {
+        case .documents: return "No matching items"
+        case .study: return "No notebooks to sync yet"
+        case .review: return "No review decks to sync yet"
+        case .reference: return "No references to sync yet. Open a .bib file on the Reference page or switch to a cloud library with references."
+        }
+    }
+
+    public var allowedKinds: Set<CloudKind> {
+        switch self {
+        case .documents: return [.folder, .document, .notebook, .zettel]
+        case .study: return [.notebook]
+        case .review: return [.deck]
+        case .reference: return [.bibliography]
+        }
+    }
+
+    public func includes(_ id: CloudID) -> Bool {
+        allowedKinds.contains(id.kind)
+    }
+}
+
 @MainActor @Observable
 final class CloudController {
     private(set) var account: CloudAccount?
@@ -143,6 +190,8 @@ final class CloudController {
     var choosingSpace = false
     var overview = CloudOverview()
     var presented = false
+    var panelScope: CloudPanelScope = .documents
+    var scopedReferenceFiles: [URL] = []
     var focus: CloudEntry?
     var focusIsLocal = false
     var file: URL?
@@ -568,7 +617,10 @@ final class CloudController {
         }
     }
 
-    func show(_ item: CloudEntry? = nil, file: URL? = nil, isLocal: Bool = false) {
+    func show(_ item: CloudEntry? = nil, file: URL? = nil, isLocal: Bool = false,
+              scope: CloudPanelScope = .documents, referenceFiles: [URL] = []) {
+        panelScope = scope
+        scopedReferenceFiles = referenceFiles
         focus = item
         focusIsLocal = isLocal
         self.file = file
@@ -681,7 +733,7 @@ final class CloudController {
         refresh?(url, overview.refreshedNotebooks)
     }
 
-    enum Action { case sync, select(CloudID, URL?), selectMany(Set<CloudID>), stop(CloudID), remove(CloudID) }
+    enum Action { case sync, select(CloudID, URL?), selectMany(Set<CloudID>, files: [CloudID: URL] = [:]), stop(CloudID), remove(CloudID) }
 
     func resolve(_ conflict: SyncConflict, text: String) async throws {
         guard let engine, !busy else { throw CloudError.changed }
@@ -815,8 +867,12 @@ final class CloudController {
                         }
                         try await engine.select(id, file: file?.standardizedFileURL == bibliography?.standardizedFileURL ? nil : file)
                         return try await engine.sync(roots: [id], progress: report)
-                    case .selectMany(let ids):
-                        try await engine.select(ids)
+                    case .selectMany(let ids, let files):
+                        let filtered = files.compactMapValues { url -> URL? in
+                            guard !belongsToAnotherSpace(url) else { return nil }
+                            return url.standardizedFileURL == bibliography?.standardizedFileURL ? nil : url
+                        }
+                        try await engine.select(ids, files: filtered)
                         return try await engine.sync(roots: ids, progress: report)
                     case .sync: return try await engine.sync(progress: report)
                     case .stop(let id): return try await engine.stop(id)

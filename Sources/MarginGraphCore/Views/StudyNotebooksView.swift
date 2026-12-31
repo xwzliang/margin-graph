@@ -67,7 +67,7 @@ public struct StudyNotebooksView: View {
         }) { document, count in
             NotebookArtwork(document: document, cardCount: count)
         } tools: {
-            CloudToolbarButton()
+            CloudToolbarButton(scope: .study)
         }
         .background(MarginNoteTheme.shelfBackground)
         .accessibilityHidden(menu != nil)

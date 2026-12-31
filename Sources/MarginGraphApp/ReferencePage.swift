@@ -187,7 +187,7 @@ struct ReferencePage: View {
 
             if workspace.busy { ProgressView().controlSize(.small).accessibilityLabel("Working") }
 
-            CloudToolbarButton()
+            CloudToolbarButton(scope: .reference, referenceFiles: workspace.files)
 
             Spacer(minLength: 8)
 

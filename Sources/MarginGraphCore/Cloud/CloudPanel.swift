@@ -12,13 +12,18 @@ private extension View {
 }
 
 public struct CloudToolbarButton: View {
+    public var scope: CloudPanelScope
+    public var referenceFiles: [URL]
     @Environment(\.marginCloud) private var cloud
 
-    public init() {}
+    public init(scope: CloudPanelScope = .documents, referenceFiles: [URL] = []) {
+        self.scope = scope
+        self.referenceFiles = referenceFiles
+    }
 
     public var body: some View {
         if let cloud {
-            Button { cloud.show() } label: {
+            Button { cloud.show(scope: scope, referenceFiles: referenceFiles) } label: {
                 Image(systemName: cloud.error != nil ? "exclamationmark.icloud" :
                         cloud.busy ? "arrow.triangle.2.circlepath.icloud" : "icloud")
                     .font(.system(size: 15, weight: .medium))
@@ -506,6 +511,61 @@ extension CloudOverview {
             }
         }
     }
+
+    func scopedRows(scope: CloudPanelScope, filter: Int, search: String,
+                    extraEntries: [CloudID: CloudEntry] = [:],
+                    sort: CloudCatalogSort = .name, ascending: Bool? = nil) -> [CloudCatalogRow] {
+        let isAscending = ascending ?? sort.defaultAscending
+        var items = all.filter { scope.includes($0.key) }
+        for (id, entry) in extraEntries where scope.includes(id) && items[id] == nil {
+            items[id] = entry
+        }
+        let matchingFilter: (CloudID) -> Bool = { id in
+            let isLocal = local[id] != nil || extraEntries[id] != nil
+            switch filter {
+            case 1: return active.contains(id)
+            case 2: return !isLocal
+            default: return true
+            }
+        }
+        let matchingSearch: (CloudEntry) -> Bool = { entry in
+            search.isEmpty || entry.displayTitle.localizedCaseInsensitiveContains(search)
+        }
+        let rows = items.values
+            .filter { matchingFilter($0.id) && matchingSearch($0) }
+            .map { CloudCatalogRow(entry: $0, notebooks: [], folderSummary: nil) }
+        func compareTitle(_ lhs: CloudCatalogRow, _ rhs: CloudCatalogRow) -> Bool {
+            let order = lhs.entry.displayTitle.localizedStandardCompare(rhs.entry.displayTitle)
+            return order == .orderedSame ? lhs.id < rhs.id : order == .orderedAscending
+        }
+        var dateMemo = [CloudID: TimeInterval?]()
+        return rows.sorted { lhs, rhs in
+            switch sort {
+            case .name, .kind:
+                let order = lhs.entry.displayTitle.localizedStandardCompare(rhs.entry.displayTitle)
+                if order == .orderedSame { return lhs.id < rhs.id }
+                return isAscending ? order == .orderedAscending : order == .orderedDescending
+            case .date:
+                let lt = effectiveDate(for: lhs.id, items: items, memo: &dateMemo)
+                let rt = effectiveDate(for: rhs.id, items: items, memo: &dateMemo)
+                switch (lt, rt) {
+                case let (l?, r?) where l != r:
+                    return isAscending ? l < r : l > r
+                case (_?, nil):
+                    return true
+                case (nil, _?):
+                    return false
+                default:
+                    return compareTitle(lhs, rhs)
+                }
+            case .status:
+                let ls = active.contains(lhs.id) ? (verified.contains(lhs.id) ? 0 : 1) : ((local[lhs.id] != nil || extraEntries[lhs.id] != nil) ? 2 : 3)
+                let rs = active.contains(rhs.id) ? (verified.contains(rhs.id) ? 0 : 1) : ((local[rhs.id] != nil || extraEntries[rhs.id] != nil) ? 2 : 3)
+                if ls != rs { return isAscending ? ls < rs : ls > rs }
+                return compareTitle(lhs, rhs)
+            }
+        }
+    }
 }
 
 private struct ConnectionDocument: FileDocument {
@@ -557,6 +617,8 @@ struct CloudPanel: View {
     @State private var currentFolder: CloudID?
     @State private var isSelecting = false
     @State private var selectedItems = Set<CloudID>()
+    @State private var localBibFiles: [(file: URL, entries: [BibTeXEntry])] = []
+    @State private var loadingLocalBibs = false
 
     private var viewMode: ViewMode {
         get { ViewMode(rawValue: viewModeRaw) ?? .grid }
@@ -568,10 +630,17 @@ struct CloudPanel: View {
 
     private var connecting: Bool { settings || controller.account == nil }
 
+    private var headerTitle: String {
+        if controller.panelScope == .documents || connecting || controller.choosingSpace || controller.boundSpace == nil {
+            return controller.serviceName
+        }
+        return "\(controller.serviceName) · \(controller.panelScope.title)"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Label(controller.serviceName, systemImage: "icloud").font(.headline)
+                Label(headerTitle, systemImage: "icloud").font(.headline)
                 if controller.busy && (connecting || controller.choosingSpace || controller.boundSpace == nil) { ProgressView().controlSize(.small) }
                 Spacer()
                 if controller.account != nil && transfer == nil {
@@ -605,6 +674,33 @@ struct CloudPanel: View {
         .tooltipContainer()
         .task(id: controller.boundSpace) {
             controller.scheduleCoverBackfill()
+        }
+        .task(id: "\(controller.panelScope.rawValue)|\(controller.scopedReferenceFiles.map(\.path).joined(separator: "\n"))") {
+            guard controller.panelScope == .reference, !controller.scopedReferenceFiles.isEmpty else {
+                localBibFiles = []
+                loadingLocalBibs = false
+                return
+            }
+            let files = controller.scopedReferenceFiles
+            loadingLocalBibs = true
+            let loaded = await Task.detached(priority: .userInitiated) {
+                files.compactMap { file -> (file: URL, entries: [BibTeXEntry])? in
+                    guard let entries = try? BibTeXLibrary.load(file).entries else { return nil }
+                    return (file, entries)
+                }
+            }.value
+            if !Task.isCancelled {
+                localBibFiles = loaded
+                loadingLocalBibs = false
+            }
+        }
+        .onChange(of: controller.panelScope) { _, _ in
+            confirming = nil
+            search = ""
+            filter = 0
+            currentFolder = nil
+            isSelecting = false
+            selectedItems.removeAll()
         }
         .onChange(of: controller.boundSpace) { _, _ in
             confirming = nil
@@ -941,6 +1037,25 @@ struct CloudPanel: View {
             .font(.headline).lineLimit(2).truncationMode(.middle)
     }
 
+    private func localReferenceIndex() -> (files: [CloudID: URL], entries: [CloudID: CloudEntry]) {
+        guard controller.panelScope == .reference else { return ([:], [:]) }
+        var map = [CloudID: URL]()
+        var entries = [CloudID: CloudEntry]()
+        for group in localBibFiles {
+            for entry in group.entries {
+                let id = CloudID.citation(entry.key)
+                if map[id] == nil {
+                    map[id] = group.file
+                    entries[id] = CloudEntry(
+                        id: id,
+                        title: entry.key + (entry.title.isEmpty ? "" : " · " + entry.title)
+                    )
+                }
+            }
+        }
+        return (map, entries)
+    }
+
     private var library: some View {
         VStack(spacing: 10) {
             ViewThatFits(in: .horizontal) {
@@ -982,28 +1097,111 @@ struct CloudPanel: View {
                     }
                 }
             } else {
-                let activeFolder = currentFolder.flatMap { controller.overview.all[$0] != nil ? $0 : nil }
-                let results = controller.overview.catalogRows(
-                    filter: filter,
-                    search: search,
-                    folder: activeFolder,
-                    sort: sortField,
-                    ascending: sortAscending
-                )
+                let scope = controller.panelScope
+                let isScoped = scope != .documents
+                let refIndex = localReferenceIndex()
+                let localBibMap = refIndex.files
+                let extraBibEntries = refIndex.entries
+                let activeFolder = isScoped ? nil : currentFolder.flatMap { controller.overview.all[$0] != nil ? $0 : nil }
+                let results = isScoped
+                    ? controller.overview.scopedRows(
+                        scope: scope,
+                        filter: filter,
+                        search: search,
+                        extraEntries: extraBibEntries,
+                        sort: sortField,
+                        ascending: sortAscending
+                    )
+                    : controller.overview.catalogRows(
+                        filter: filter,
+                        search: search,
+                        folder: activeFolder,
+                        sort: sortField,
+                        ascending: sortAscending
+                    )
+                let unsyncedLocalIDs = Set(results.compactMap { row -> CloudID? in
+                    let id = row.id
+                    let isActive = controller.overview.active.contains(id)
+                    let isLocal = controller.overview.local[id] != nil || localBibMap[id] != nil
+                    return (!isActive && isLocal && id.kind != .folder) ? id : nil
+                })
                 Picker("Show", selection: $filter) {
                     Text("All").tag(0)
                     Text("Syncing").tag(1)
                     Text("Cloud Only").tag(2)
                 }.labelsHidden().pickerStyle(.segmented).padding(.horizontal, 16)
                 HStack(spacing: 8) {
-                    TextField(activeFolder.flatMap { controller.overview.all[$0]?.displayTitle }.map { "Search in \($0)" } ?? "Search titles",
-                              text: $search)
-                        .textFieldStyle(.roundedBorder)
-                    viewModeToggle
+                    TextField(
+                        activeFolder.flatMap { controller.overview.all[$0]?.displayTitle }.map { "Search in \($0)" }
+                            ?? scope.searchPlaceholder,
+                        text: $search
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    if isScoped && !unsyncedLocalIDs.isEmpty {
+                        Button {
+                            Task { await controller.run(.selectMany(unsyncedLocalIDs, files: localBibMap)) }
+                        } label: {
+                            Label("Upload All (\(unsyncedLocalIDs.count))", systemImage: "arrow.up.circle")
+                                .font(.callout.weight(.medium))
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(controller.userBusy)
+                        .fixedSize()
+                    }
+                    if scope != .reference {
+                        viewModeToggle
+                    }
                 }
                 .padding(.horizontal, 16)
                 sortBar
                     .padding(.horizontal, 16)
+                if scope == .reference && !localBibFiles.isEmpty {
+                    VStack(spacing: 6) {
+                        ForEach(localBibFiles, id: \.file) { group in
+                            let groupIDs = Set(group.entries.map { CloudID.citation($0.key) })
+                            let groupUnsynced = groupIDs.filter { !controller.overview.active.contains($0) }
+                            let groupSynced = groupIDs.count - groupUnsynced.count
+                            HStack(spacing: 10) {
+                                Image(systemName: "doc.text.fill")
+                                    .foregroundStyle(Color.accentColor)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(group.file.lastPathComponent)
+                                        .font(.callout.weight(.semibold))
+                                        .lineLimit(1)
+                                    Text("\(group.entries.count) \(group.entries.count == 1 ? "entry" : "entries") · \(groupSynced) synced")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 8)
+                                if groupUnsynced.isEmpty {
+                                    Label("All Synced", systemImage: "checkmark.circle.fill")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.green)
+                                } else {
+                                    Button {
+                                        var fileMap = [CloudID: URL]()
+                                        for id in groupUnsynced { fileMap[id] = group.file }
+                                        Task { await controller.run(.selectMany(groupUnsynced, files: fileMap)) }
+                                    } label: {
+                                        Label("Upload \(group.file.lastPathComponent)", systemImage: "arrow.up.circle")
+                                            .font(.caption.weight(.medium))
+                                            .lineLimit(1)
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .controlSize(.small)
+                                    .disabled(controller.userBusy)
+                                    .hoverHint("Upload all unsynced citations from \(group.file.lastPathComponent)")
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
                 if let activeFolder {
                     folderNavigationBar(activeFolder, results: results)
                         .padding(.horizontal, 16)
@@ -1013,9 +1211,15 @@ struct CloudPanel: View {
                         .padding(.horizontal, 16)
                 }
                 ScrollView {
-                    if results.isEmpty {
-                        Text("No matching items").foregroundStyle(.secondary).padding()
-                    } else if viewMode == .grid {
+                    if scope == .reference && loadingLocalBibs && results.isEmpty {
+                        ProgressView("Reading bibliography files…")
+                            .padding()
+                    } else if results.isEmpty {
+                        Text(scope.emptyMessage)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding()
+                    } else if scope != .reference && viewMode == .grid {
                         LazyVGrid(
                             columns: [GridItem(.adaptive(minimum: 132, maximum: 176), spacing: 14, alignment: .top)],
                             alignment: .leading,
@@ -1030,7 +1234,7 @@ struct CloudPanel: View {
                     } else {
                         LazyVStack(spacing: 0) {
                             ForEach(results) { row in
-                                item(row.entry, file: nil, folderSummary: row.folderSummary)
+                                item(row.entry, file: localBibMap[row.id], folderSummary: row.folderSummary)
                                 if !row.notebooks.isEmpty {
                                     let open = expanded.contains(row.id)
                                     Button {
@@ -1454,14 +1658,17 @@ struct CloudPanel: View {
                             .hoverHint("Stop syncing this item and keep both copies")
                         } else {
                             let allFolderLocal = isFolder && local && ((summary?.totalItems ?? 0) == 0 || summary?.localItems == summary?.totalItems)
-                            Button((isFolder ? allFolderLocal : local) ? "Sync" : "Download") {
+                            Button {
                                 Task { await controller.run(.select(id, nil)) }
+                            } label: {
+                                Label((isFolder ? allFolderLocal : local) ? "Upload" : "Download",
+                                      systemImage: (isFolder ? allFolderLocal : local) ? "arrow.up.circle" : "icloud.and.arrow.down")
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.borderedProminent)
                             .controlSize(.small)
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
-                            .hoverHint(isFolder ? "Download and sync this folder and everything in it" : (local ? "Sync to Cloud" : "Download & Sync"))
+                            .hoverHint(isFolder ? "Download and sync this folder and everything in it" : (local ? "Upload and sync to cloud" : "Download & Sync"))
                         }
                         if downloaded && local {
                             Button(role: .destructive) {
@@ -1600,11 +1807,17 @@ struct CloudPanel: View {
                 .cloudTouchTarget("Stop syncing this item and keep both copies")
         } else {
             let allFolderLocal = id.kind == .folder && local && ((folderSummary?.totalItems ?? 0) == 0 || folderSummary?.localItems == folderSummary?.totalItems)
+            let isUpload = id.kind == .folder ? allFolderLocal : local
             let label = id.kind == .folder
                 ? (allFolderLocal ? "Sync Folder" : "Download All")
-                : (local ? "Sync to Cloud" : "Download & Sync")
-            Button(label) { Task { await controller.run(.select(id, file)) } }
-                .cloudTouchTarget(id.kind == .folder ? "Download and sync this folder and everything in it" : (local ? "Sync this item to the selected cloud library" : "Download this item and keep it in sync"))
+                : (local ? "Upload" : "Download & Sync")
+            Button {
+                Task { await controller.run(.select(id, file)) }
+            } label: {
+                Label(label, systemImage: isUpload ? "arrow.up.circle" : "icloud.and.arrow.down")
+            }
+            .buttonStyle(.borderedProminent)
+            .cloudTouchTarget(id.kind == .folder ? "Download and sync this folder and everything in it" : (local ? "Upload and sync this item to the selected cloud library" : "Download this item and keep it in sync"))
         }
         if downloaded && local {
             Button("Remove Download…") { confirming = id }

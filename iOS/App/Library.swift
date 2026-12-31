@@ -1469,7 +1469,7 @@ struct Shelf: View {
     case .study:
       NotebookShelf(query: $filter, searching: $searchingShelf, menu: $notebookMenu, create: { creating = "notebook" },
                     open: { path.append($0.id) }) {
-        EmptyView()
+        CloudToolbarButton(scope: .study)
       }.navigationTitle("Study")
     case .notes:
       if let notes {
@@ -1483,7 +1483,7 @@ struct Shelf: View {
     case .review:
       ReviewShelf(query: $filter, searching: $searchingShelf, menu: $reviewMenu, open: { path.append($0) },
                   create: { creating = "deck" }, openTopic: { path.append($0) }) {
-        EmptyView()
+        CloudToolbarButton(scope: .review)
       }.environment(\.reviewWorkspace, notes).navigationTitle("Review")
     case .reference:
       ReferenceShelf(files: store.bibliographies, query: $filter, searchPresented: $searchingShelf, wide: wide, short: short)

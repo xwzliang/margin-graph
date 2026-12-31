@@ -298,7 +298,7 @@ public struct ReviewDecksView: View {
         }, remove: { decks in
             try database.removeReviewDecks(decks)
             onChange()
-        }) { CloudToolbarButton() }
+        }) { CloudToolbarButton(scope: .review) }
         .background(MarginNoteTheme.shelfBackground)
         .accessibilityHidden(menu != nil)
         .shelfPopup($menu, identifier: "review.actions") { $0.content }
