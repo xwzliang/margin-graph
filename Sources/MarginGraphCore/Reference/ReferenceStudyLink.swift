@@ -98,11 +98,13 @@ public enum ReferenceStudyMatcher {
     /// Ebib accepts multiple attachments, relative paths, and filenames under its files directory.
     /// Zotero-style values may also include a description and a trailing MIME type.
     public static func pdfAttachments(for entry: BibTeXEntry, bibliography: URL) -> [URL] {
-        let raw = entry.fields["file"] ?? ""
+        guard let raw = entry.fields["file"], !raw.isEmpty else { return [] }
         let base = bibliography.deletingLastPathComponent()
         return raw.split(separator: ";").flatMap { value -> [URL] in
             var path = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let zotero = path.range(of: #"(?i)\.pdf(?=:(?:application/pdf|pdf)$)"#, options: .regularExpression) {
+            guard !path.isEmpty else { return [] }
+            if path.contains(":"),
+               let zotero = path.range(of: #"(?i)\.pdf(?=:(?:application/pdf|pdf)$)"#, options: .regularExpression) {
                 path = String(path[..<zotero.upperBound])
                 if !path.hasPrefix("/"), let delimiter = path.range(of: ":/") {
                     path = String(path[delimiter.upperBound...])
@@ -112,7 +114,9 @@ public enum ReferenceStudyMatcher {
             if path.lowercased().hasPrefix("file://"), let url = URL(string: path), url.isFileURL {
                 return url.pathExtension.lowercased() == "pdf" ? [url.standardizedFileURL] : []
             }
-            path = path.replacingOccurrences(of: #"\\([{}])"#, with: "$1", options: .regularExpression)
+            if path.contains("\\") {
+                path = path.replacingOccurrences(of: #"\\([{}])"#, with: "$1", options: .regularExpression)
+            }
             path = (path as NSString).expandingTildeInPath
             guard (path as NSString).pathExtension.lowercased() == "pdf" else { return [] }
             if (path as NSString).isAbsolutePath { return [URL(fileURLWithPath: path).standardizedFileURL] }

@@ -280,4 +280,36 @@ extension ReferenceStudyLinkTests {
         try BibTeXLibrary.delete(updated, from: file)
         XCTAssertNil(try BibTeXLibrary.findEntry(key: "key999", in: file))
     }
+
+    func testSuggestedReferencesUnlinkedSpeedOn1000Entries() async throws {
+        let db = try Database(inMemory: true)
+        let bibURL = URL(fileURLWithPath: "/tmp/refs-unlinked-bench.bib")
+        let catalog = (0..<1000).map { i in
+            let entry = BibTeXEntry(
+                key: "item\(i)",
+                type: "book",
+                fields: [
+                    "title": i == 777 ? "The Art of Strategy" : "Unrelated Monograph Volume \(i)",
+                    "author": "Author \(i)",
+                    "year": "\(1950 + (i % 70))"
+                ],
+                source: "@book{item\(i), title={...}}"
+            )
+            return Database.SuggestedReference(bibliography: bibURL, entry: entry)
+        }
+        let doc = Document(
+            id: UUID(),
+            title: "The Art of Strategy (2010)",
+            filePath: "/tmp/The Art of Strategy.pdf",
+            md5: "abc123def456",
+            totalPages: 100,
+            documentType: "pdf"
+        )
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let matches = try await db.suggestedReferences(for: doc, in: catalog)
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+        XCTAssertEqual(matches.first?.entry.key, "item777")
+        XCTAssertLessThan(elapsedMs, 100.0, "Unlinked ranking over 1000 entries should stay fast")
+        print(String(format: "⚡️ suggestedReferences(1000 entries) elapsed: %.2f ms", elapsedMs))
+    }
 }

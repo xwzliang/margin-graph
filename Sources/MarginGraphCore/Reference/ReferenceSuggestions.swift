@@ -3,6 +3,29 @@ import SQLite3
 
 /// A match is only a suggestion. No file reads or writes during ranking.
 struct ReferenceSimilarity {
+    private static let posixLocale = Locale(identifier: "en_US_POSIX")
+    private static let stopWords: Set<Substring> = ["a", "an", "the", "of", "and", "to", "pdf"]
+
+    struct DocumentQuery {
+        let isEligible: Bool
+        let tokens: Set<String>
+        let combined: Set<String>
+
+        init(_ document: Document) {
+            let eligible = document.documentType.lowercased() == "pdf" && !document.md5.isEmpty
+            self.isEligible = eligible
+            if eligible {
+                let titleTokens = ReferenceSimilarity.words(document.title)
+                let filename = (document.filePath as NSString).lastPathComponent
+                self.tokens = titleTokens
+                self.combined = filename.isEmpty ? titleTokens : titleTokens.union(ReferenceSimilarity.words(filename))
+            } else {
+                self.tokens = []
+                self.combined = []
+            }
+        }
+    }
+
     let title: Set<String>
     let authors: Set<String>
     let year: String
@@ -14,13 +37,14 @@ struct ReferenceSimilarity {
     }
 
     private static func words(_ text: String) -> Set<String> {
+        guard !text.isEmpty else { return [] }
         let normalized = text.folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive],
-                                      locale: Locale(identifier: "en_US_POSIX"))
+                                      locale: posixLocale)
         var result = Set<String>()
         for word in normalized.split(whereSeparator: { !$0.isLetter && !$0.isNumber }) {
-            if word.count >= 3 && word.contains(where: { $0.isIdeographic }) {
+            if word.count >= 3 && word.unicodeScalars.contains(where: { !$0.isASCII && $0.properties.isIdeographic }) {
                 for pair in zip(word, word.dropFirst()) { result.insert(String(pair.0) + String(pair.1)) }
-            } else if !["a", "an", "the", "of", "and", "to", "pdf"].contains(word) {
+            } else if !stopWords.contains(word) {
                 result.insert(String(word))
             }
         }
@@ -28,22 +52,44 @@ struct ReferenceSimilarity {
     }
 
     func score(_ document: Document) -> Double {
-        guard !title.isEmpty, document.documentType.lowercased() == "pdf", !document.md5.isEmpty else { return 0 }
-        let filename = (document.filePath as NSString).lastPathComponent
-        let tokens = Self.words(document.title)
-        let combined = tokens.union(Self.words(filename))
-        let overlap = title.intersection(combined).count
-        let coverage = Double(overlap) / Double(title.count)
-        let author = !authors.isDisjoint(with: combined)
-        let dated = !year.isEmpty && combined.contains(year)
-        guard coverage >= 0.6, overlap >= 2 || (overlap == 1 && (tokens == title || author || dated)) else { return 0 }
-        return coverage * 0.7 + (tokens == title ? 0.1 : 0) + (author ? 0.12 : 0) + (dated ? 0.08 : 0)
+        score(DocumentQuery(document))
     }
-}
 
-private extension Character {
-    var isIdeographic: Bool {
-        unicodeScalars.contains { $0.properties.isIdeographic }
+    func score(_ query: DocumentQuery) -> Double {
+        guard !title.isEmpty, query.isEligible else { return 0 }
+        return Self.computeScore(title: title, authorText: nil, authorsSet: authors, year: year, query: query)
+    }
+
+    /// Fast ranking path: skips tokenizing `entry.author` unless the title already passes overlap threshold.
+    static func score(_ entry: BibTeXEntry, against query: DocumentQuery) -> Double {
+        guard query.isEligible, !entry.title.isEmpty else { return 0 }
+        let titleWords = words(entry.title)
+        guard !titleWords.isEmpty else { return 0 }
+        return computeScore(title: titleWords, authorText: entry.author, authorsSet: nil, year: entry.year, query: query)
+    }
+
+    private static func computeScore(title: Set<String>, authorText: String?, authorsSet: Set<String>?,
+                                     year: String, query: DocumentQuery) -> Double {
+        var overlap = 0
+        for token in title where query.combined.contains(token) {
+            overlap += 1
+        }
+        guard overlap >= 1 else { return 0 }
+        let coverage = Double(overlap) / Double(title.count)
+        guard coverage >= 0.6 else { return 0 }
+        let dated = !year.isEmpty && query.combined.contains(year)
+        let needsAuthor = overlap == 1 && query.tokens != title && !dated
+        let authorMatched: Bool
+        if let authorsSet {
+            authorMatched = !authorsSet.isDisjoint(with: query.combined)
+        } else if let authorText, !authorText.isEmpty {
+            authorMatched = !words(authorText).isDisjoint(with: query.combined)
+        } else {
+            authorMatched = false
+        }
+        if needsAuthor && !authorMatched { return 0 }
+        guard overlap >= 2 || query.tokens == title || authorMatched || dated else { return 0 }
+        return coverage * 0.7 + (query.tokens == title ? 0.1 : 0) + (authorMatched ? 0.12 : 0) + (dated ? 0.08 : 0)
     }
 }
 
@@ -100,14 +146,24 @@ public extension Database {
     }
 
     func suggestedReferences(for book: Document, in catalog: [SuggestedReference]) async throws -> [SuggestedReference] {
+        let query = ReferenceSimilarity.DocumentQuery(book)
+        guard query.isEligible, !catalog.isEmpty else { return [] }
         let (linked, hashes) = try await zettelRead { try $0.linkedReferences() }
         guard !hashes.contains(where: { Database.bookHashesMatch($0, book.md5) }) else { return [] }
+        var standardizedCache = [URL: URL]()
         var ranked = [(SuggestedReference, Double)]()
         for item in catalog {
             try Task.checkCancellation()
-            guard !linked.contains(.init(bibliography: item.bibliography.standardizedFileURL, key: item.entry.key))
-            else { continue }
-            let score = ReferenceSimilarity(item.entry).score(book)
+            let bibURL: URL
+            if let cached = standardizedCache[item.bibliography] {
+                bibURL = cached
+            } else {
+                let s = item.bibliography.standardizedFileURL
+                standardizedCache[item.bibliography] = s
+                bibURL = s
+            }
+            guard !linked.contains(.init(bibliography: bibURL, key: item.entry.key)) else { continue }
+            let score = ReferenceSimilarity.score(item.entry, against: query)
             if score > 0 { ranked.append((item, score)) }
         }
         return ranked.sorted { $0.1 > $1.1 }.prefix(3).map(\.0)

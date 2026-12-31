@@ -77,10 +77,13 @@ extension DocumentBibliographyEntry {
         }
         if !paths.isEmpty {
             let attached = files.flatMap { bibliography in
-                entries(in: bibliography).filter { entry in
-                    ReferenceStudyMatcher.pdfAttachments(for: entry, bibliography: bibliography)
-                        .contains { paths.contains($0.path) }
-                }.map { DocumentBibliographyEntry(bibliography: bibliography, entry: $0) }
+                let stdBib = bibliography.standardizedFileURL
+                return entries(in: bibliography).compactMap { entry -> DocumentBibliographyEntry? in
+                    guard let fileField = entry.fields["file"], !fileField.isEmpty else { return nil }
+                    guard ReferenceStudyMatcher.pdfAttachments(for: entry, bibliography: stdBib)
+                        .contains(where: { paths.contains($0.path) }) else { return nil }
+                    return DocumentBibliographyEntry(bibliography: bibliography, entry: entry)
+                }
             }
             if !attached.isEmpty { return attached }
         }
