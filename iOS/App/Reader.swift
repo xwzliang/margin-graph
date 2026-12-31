@@ -3402,6 +3402,11 @@ struct Reader: View {
       DocumentBibliographySheet(link: { match in
         guard db === store.db else { throw ReferenceStudyError.cannotOpenNotebook }
         try db.linkSuggestedPDF(document, bibliography: match.bibliography, key: match.entry.key, topicID: topic.id)
+      }, generate: {
+        guard db === store.db else { throw ReferenceStudyError.cannotOpenNotebook }
+        return try await store.bibliographies.generateBibliography(
+          for: document, database: db, topicID: topic.id, localPDF: store.library.source(document)
+        )
       }) {
         try await store.bibliographies.bibliography(for: document, database: db, topicID: topic.id,
           includesNotebookLink: books.count == 1 && books.first?.id == document.id,

@@ -245,41 +245,66 @@ final class ReferenceWorkspace: ObservableObject {
         let bookMD5: String?
     }
 
-    func export(topic: Topic, cards: [NoteCard], documents: [Document],
-                replacementDocumentPaths: [String: String]) async throws -> ExportResult? {
-        if selectedFile == nil { try await chooseBibliographies() }
-        guard let file = selectedFile else { return nil }
-        if literatureDirectory == nil, !(await chooseLiteratureDirectory()) { return nil }
-        guard let directory = literatureDirectory else { return nil }
+    private func ensureEntry(url: URL?, title: String, preferredTitle: String? = nil,
+                             file: URL) async throws -> DocumentBibliographyEntry {
         let catalogFiles = try await catalogByFile()
         let catalog = catalogFiles.flatMap(\.entries)
-        // A notebook describes its primary source. Use a stable order even when a child map
-        // or another document tab is active, while keeping source information on every card.
-        let document = topic.bookMD5List.compactMap { hash in
-            documents.first { Database.bookHashesMatch(hash, $0.md5) }
-        }.first ?? documents.first
-        let url = document.flatMap { $0.filePath.isEmpty ? nil : URL(fileURLWithPath: $0.filePath) }
-        let existing = ReferenceMetadata.match(ReferenceMetadata(fields: ["title": topic.title]), in: catalog, fileURL: url)
+        let existing = preferredTitle.flatMap {
+            ReferenceMetadata.match(ReferenceMetadata(fields: ["title": $0]), in: catalog, fileURL: url)
+        }
         let entry: BibTeXEntry
         if let existing {
             entry = existing
         } else {
-            entry = try await identify(url: url, title: document?.title ?? topic.title, catalog: catalog)
+            entry = try await identify(url: url, title: title, catalog: catalog)
         }
         let existingFile = catalogFiles.first { $0.entries.contains(entry) }?.file
-        let output = try await Task.detached {
-            let targetFile = existingFile ?? file
+        let targetFile = existingFile ?? file
+        let attached = try await Task.detached {
             let attached = try url.map { try BibTeXLibrary.attachingPDF($0, to: entry, bibliography: targetFile) } ?? entry
             if existingFile == nil {
                 try BibTeXLibrary.save(attached, in: file)
             } else if attached.source != entry.source {
                 try BibTeXLibrary.save(attached, replacing: entry, in: targetFile)
             }
-            return try Self.writeNote(topic: topic, cards: cards, documents: documents, entry: entry, directory: directory,
-                                      replacementDocumentPaths: replacementDocumentPaths)
+            return attached
+        }.value
+        return DocumentBibliographyEntry(bibliography: targetFile, entry: attached)
+    }
+
+    func generateBibliography(for document: Document, database: Database,
+                              topicID: UUID?) async throws -> DocumentBibliographyEntry? {
+        if selectedFile == nil { try await chooseBibliographies() }
+        guard let file = selectedFile else { return nil }
+        let url = document.filePath.isEmpty ? nil : URL(fileURLWithPath: document.filePath)
+        let saved = try await ensureEntry(url: url, title: document.title, file: file)
+        try database.linkSuggestedPDF(document, bibliography: saved.bibliography,
+                                      key: saved.entry.key, topicID: topicID)
+        try await reload()
+        return saved
+    }
+
+    func export(topic: Topic, cards: [NoteCard], documents: [Document],
+                replacementDocumentPaths: [String: String]) async throws -> ExportResult? {
+        if selectedFile == nil { try await chooseBibliographies() }
+        guard let file = selectedFile else { return nil }
+        if literatureDirectory == nil, !(await chooseLiteratureDirectory()) { return nil }
+        guard let directory = literatureDirectory else { return nil }
+        // A notebook describes its primary source. Use a stable order even when a child map
+        // or another document tab is active, while keeping source information on every card.
+        let document = topic.bookMD5List.compactMap { hash in
+            documents.first { Database.bookHashesMatch(hash, $0.md5) }
+        }.first ?? documents.first
+        let url = document.flatMap { $0.filePath.isEmpty ? nil : URL(fileURLWithPath: $0.filePath) }
+        let resolved = try await ensureEntry(url: url, title: document?.title ?? topic.title,
+                                             preferredTitle: topic.title, file: file)
+        let output = try await Task.detached {
+            try Self.writeNote(topic: topic, cards: cards, documents: documents, entry: resolved.entry,
+                               directory: directory, replacementDocumentPaths: replacementDocumentPaths)
         }.value
         try await reload()
-        return ExportResult(note: output, key: entry.key, bibliography: existingFile ?? file, bookMD5: document?.md5)
+        return ExportResult(note: output, key: resolved.entry.key,
+                            bibliography: resolved.bibliography, bookMD5: document?.md5)
     }
 
     private func snapshot() async throws -> [BibTeXEntry] {

@@ -256,6 +256,72 @@ struct BibliographyFile: Sendable {
     }.value
   }
 
+  func generateBibliography(for document: Document, database: Database, topicID: UUID,
+                            localPDF: URL) async throws -> DocumentBibliographyEntry? {
+    guard let targetTab = tabs.first(where: { $0.id == active }) ?? tabs.first else {
+      throw DatabaseError.open("Open or create a BibTeX file in Reference first.")
+    }
+    let resolvedTarget = try await Task.detached(priority: .userInitiated) { [current = urls[targetTab.id]] in
+      try targetTab.resolve(current)
+    }.value
+    let records = try await catalog()
+    let entries = records.map { $0.1 }
+    let title = document.title
+    let titleMatch = ReferenceMetadata.match(ReferenceMetadata(fields: ["title": title]), in: entries, fileURL: localPDF)
+    let entry: BibTeXEntry
+    if let titleMatch {
+      entry = titleMatch
+    } else {
+      let local = await Task.detached(priority: .userInitiated) {
+        ReferenceMetadata.inspect(localPDF, titleHint: title)
+      }.value
+      if let match = ReferenceMetadata.match(local, in: entries, fileURL: localPDF) {
+        entry = match
+      } else {
+        var resolved = local
+        if let isbn = local.fields["isbn"], let online = try? await ISBNLookup.fetch(isbn) {
+          resolved.fields.merge(online.fields) { _, remote in remote }
+        }
+        if let match = ReferenceMetadata.match(resolved, in: entries, fileURL: localPDF) {
+          entry = match
+        } else {
+          entry = try resolved.entry(avoiding: Set(entries.map(\.key)))
+        }
+      }
+    }
+    let existingRecord = records.first { $0.1 == entry }
+    let saveTabID = existingRecord?.0 ?? targetTab.id
+    guard let saveTab = tabs.first(where: { $0.id == saveTabID }) else {
+      throw DatabaseError.open("Reopen this bibliography in Reference.")
+    }
+    let targetURL = existingRecord == nil ? resolvedTarget : try await Task.detached(priority: .userInitiated) {
+      [current = urls[saveTabID]] in try saveTab.resolve(current)
+    }.value
+    let (savedEntry, updatedFile, bookmark, pdfBookmark) = try await Task.detached(priority: .userInitiated) {
+      let snapshot = try BibliographyFile.open(targetURL)
+      let attached = try BibTeXLibrary.attachingPDF(localPDF, to: entry, bibliography: targetURL)
+      let updated: BibliographyFile
+      if existingRecord == nil {
+        updated = try snapshot.applying(.save(attached, replacing: nil))
+      } else if attached.source != entry.source {
+        updated = try snapshot.applying(.save(attached, replacing: entry))
+      } else {
+        updated = snapshot
+      }
+      return (attached, updated, Self.bookmark(for: updated.url), Self.bookmark(for: localPDF))
+    }.value
+    if let bookmark, let idx = tabs.firstIndex(where: { $0.id == saveTabID }) {
+      tabs[idx].bookmark = bookmark
+    }
+    if active == saveTabID {
+      file = updatedFile
+      selectedKey = savedEntry.key
+    }
+    remember(localPDF, bookmark: pdfBookmark, in: targetURL, key: savedEntry.key)
+    try database.linkSuggestedPDF(document, bibliography: targetURL, key: savedEntry.key, topicID: topicID)
+    return DocumentBibliographyEntry(bibliography: targetURL, entry: savedEntry)
+  }
+
   private func catalog(excluding selected: URL? = nil) async throws -> [(UUID, BibTeXEntry)] {
     try await Task.detached(priority: .userInitiated) { [tabs, urls] in
       try tabs.flatMap { tab -> [(UUID, BibTeXEntry)] in

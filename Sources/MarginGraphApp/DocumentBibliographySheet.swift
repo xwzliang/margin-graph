@@ -93,10 +93,12 @@ extension DocumentBibliographyEntry {
 
 struct DocumentBibliographySheet: View {
     let link: (DocumentBibliographyEntry) throws -> Void
+    var generate: (() async throws -> DocumentBibliographyEntry?)? = nil
     let load: () async throws -> [DocumentBibliographyEntry]
 
     @Environment(\.dismiss) private var dismiss
     @State private var result: Result<[DocumentBibliographyEntry], Error>?
+    @State private var generating = false
     private static let size = CGSize(width: 510, height: 360)
     #if os(iOS)
     @ScaledMetric(relativeTo: .headline) private var heading: CGFloat = 13
@@ -114,7 +116,9 @@ struct DocumentBibliographySheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .referenceBackdrop { dismiss() }
         #else
-        panel.frame(width: Self.size.width, height: Self.size.height)
+        panel
+            .frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)
+            .background(Color(NSColor.windowBackgroundColor))
         #endif
     }
 
@@ -144,7 +148,45 @@ struct DocumentBibliographySheet: View {
             if let result {
                 switch result {
                 case .success(let entries) where entries.isEmpty:
-                    ContentUnavailableView("No Linked BibTeX Entry", systemImage: "books.vertical")
+                    ContentUnavailableView {
+                        Label("No Linked BibTeX Entry", systemImage: "books.vertical")
+                            .foregroundStyle(.primary)
+                    } description: {
+                        if generate != nil {
+                            Text("Generate a BibTeX entry using this document’s metadata and link it.")
+                        }
+                    } actions: {
+                        if let generate {
+                            Button {
+                                guard !generating else { return }
+                                generating = true
+                                Task {
+                                    defer { generating = false }
+                                    do {
+                                        if let created = try await generate() {
+                                            self.result = .success([created])
+                                        }
+                                    } catch {
+                                        self.result = .failure(error)
+                                    }
+                                }
+                            } label: {
+                                if generating {
+                                    HStack(spacing: 6) {
+                                        ProgressView()
+                                            .controlSize(.small)
+                                        Text("Generating…")
+                                    }
+                                } else {
+                                    Label("Generate BibTeX Entry", systemImage: "sparkles")
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.regular)
+                            .disabled(generating)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 case .success(let entries):
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
@@ -196,12 +238,14 @@ struct DocumentBibliographySheet: View {
                 case .failure(let error):
                     ContentUnavailableView("Couldn’t Load BibTeX", systemImage: "exclamationmark.circle",
                                            description: Text(error.localizedDescription))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else {
                 ProgressView("Loading BibTeX…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task {
             do {
                 let entries = try await load()

@@ -4597,6 +4597,11 @@ struct StudyWorkspaceView: View {
                 guard database === model.database else { throw ReferenceStudyError.cannotOpenNotebook }
                 try database.linkSuggestedPDF(document, bibliography: match.bibliography,
                                               key: match.entry.key, topicID: topicID)
+            }, generate: {
+                guard database === model.database else { throw ReferenceStudyError.cannotOpenNotebook }
+                return try await model.referenceWorkspace.generateBibliography(
+                    for: document, database: database, topicID: topicID
+                )
             }) {
                 try await model.referenceWorkspace.bibliography(for: document, database: database, topicID: topicID,
                                                                 includesNotebookLink: includesNotebookLink)
