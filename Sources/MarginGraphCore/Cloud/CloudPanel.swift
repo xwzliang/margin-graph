@@ -11,10 +11,12 @@ private extension View {
     }
 }
 
-struct CloudToolbarButton: View {
+public struct CloudToolbarButton: View {
     @Environment(\.marginCloud) private var cloud
 
-    var body: some View {
+    public init() {}
+
+    public var body: some View {
         if let cloud {
             Button { cloud.show() } label: {
                 Image(systemName: cloud.error != nil ? "exclamationmark.icloud" :

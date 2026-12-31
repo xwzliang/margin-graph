@@ -476,6 +476,8 @@ struct ReferenceShelf: View {
           }.fixedSize()
         }
 
+        CloudToolbarButton()
+
         Spacer(minLength: 4)
 
         if !files.tabs.isEmpty && wide {
