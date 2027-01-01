@@ -463,7 +463,7 @@ private struct ReaderPDFPaperSurface: UIViewRepresentable {
     }
     lazy var lookupLongPress: UILongPressGestureRecognizer = {
       let gesture = UILongPressGestureRecognizer(target: self, action: #selector(lookupWord(_:)))
-      gesture.minimumPressDuration = 1.0
+      gesture.minimumPressDuration = 0.75
       gesture.allowableMovement = 10
       gesture.cancelsTouchesInView = false
       gesture.delegate = self
@@ -5014,16 +5014,15 @@ struct Reader: View {
     let activeSavedID = pdfToolbarID
     (pages.view.superview as? ReaderPDFHost)?.selectionBar.dismissImmediately()
     pages.view.clearSelectionImmediately()
-    MotionTokens.withMotion(
-      MotionTokens.popover,
-      reduceMotion: reduceMotion,
-      fallback: MotionTokens.reduceMotionCrossfade
-    ) {
-      pdfNoteMenu = nil
-      tappedEmphasis = nil
-      pdfToolbarID = nil
-      lookupRequest = DictionaryLookupRequest(term: normalized, anchorFrame: anchor)
-    }
+    let precomputed = DictionaryManager.shared.lookup(normalized)
+    pdfNoteMenu = nil
+    tappedEmphasis = nil
+    pdfToolbarID = nil
+    lookupRequest = DictionaryLookupRequest(
+      term: normalized,
+      anchorFrame: anchor,
+      initialResult: precomputed
+    )
     if let activeSavedID, selected == activeSavedID {
       selected = nil
     }
@@ -5194,10 +5193,12 @@ struct Reader: View {
                 popoverWidth: isDocumentOnly
                   ? min(440, max(280, geo.size.width - 24))
                   : min(340, max(240, geo.size.width - 24)),
+                fitsVertically: false,
                 onDismiss: dismissLookupAndToolbar
               ) {
                 DictionaryLookupPopoverView(
                   term: lookup.term,
+                  initialResult: lookup.initialResult,
                   maxBodyHeight: isDocumentOnly
                     ? max(160, min(460, geo.size.height - 170))
                     : max(120, min(320, geo.size.height - 180)),

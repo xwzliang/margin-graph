@@ -256,6 +256,27 @@ final class DictionaryTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testDictionarySpeakerStopBeforeSpeakIsSafeAndRequestCarriesInitialResult() {
+        let speaker = DictionarySpeaker()
+        speaker.stop()
+        speaker.stopIfPrefix("dict-popover:")
+        XCTAssertNil(speaker.speakingID)
+
+        let precomputed = DictionaryLookupResult(
+            query: "ephemeral",
+            normalizedQuery: "ephemeral",
+            matchedQuery: "ephemeral",
+            entries: []
+        )
+        let request = DictionaryLookupRequest(
+            term: "ephemeral",
+            anchorFrame: CGRect(x: 10, y: 20, width: 60, height: 18),
+            initialResult: precomputed
+        )
+        XCTAssertEqual(request.initialResult, precomputed)
+    }
+
     private func gzipCompress(_ input: Data) throws -> Data {
         var stream = z_stream()
         let rc = deflateInit2_(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))

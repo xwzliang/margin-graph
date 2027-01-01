@@ -112,6 +112,7 @@ public struct InWindowPopoverContainer<Content: View>: View {
     public var containerHeight: CGFloat?
     public var popoverWidth: CGFloat
     public var onDismiss: () -> Void
+    private var fitsVertically: Bool
     private var shelfStyle: Bool
     private var backgroundColor: Color?
     public var content: () -> Content
@@ -128,6 +129,7 @@ public struct InWindowPopoverContainer<Content: View>: View {
         containerHeight: CGFloat? = nil,
         popoverWidth: CGFloat = 310,
         shelfStyle: Bool = false,
+        fitsVertically: Bool = true,
         backgroundColor: Color? = nil,
         onDismiss: @escaping () -> Void,
         @ViewBuilder content: @escaping () -> Content
@@ -138,6 +140,7 @@ public struct InWindowPopoverContainer<Content: View>: View {
         self.popoverWidth = popoverWidth
         self.onDismiss = onDismiss
         self.shelfStyle = shelfStyle
+        self.fitsVertically = fitsVertically
         self.backgroundColor = backgroundColor
         self.content = content
     }
@@ -220,7 +223,7 @@ public struct InWindowPopoverContainer<Content: View>: View {
 
             // Popover Card
             Group {
-                if let containerHeight {
+                if fitsVertically, let containerHeight {
                     ViewThatFits(in: .vertical) {
                         VStack(spacing: 0) { content() }
                         ScrollView { VStack(spacing: 0) { content() } }
@@ -229,6 +232,8 @@ public struct InWindowPopoverContainer<Content: View>: View {
                     .fixedSize(horizontal: false, vertical: true)
                 } else {
                     VStack(spacing: 0) { content() }
+                        .frame(maxHeight: containerHeight.map { max(0, $0 - 2 * margin - arrowHeight) })
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .frame(width: effectiveWidth)

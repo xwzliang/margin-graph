@@ -23,6 +23,7 @@ public struct DictionaryLookupPopoverView: View {
 
     public init(
         term: String,
+        initialResult: DictionaryLookupResult? = nil,
         manager: DictionaryManager = .shared,
         speaker: DictionarySpeaker = .shared,
         maxBodyHeight: CGFloat = 320,
@@ -35,6 +36,7 @@ public struct DictionaryLookupPopoverView: View {
         self._manager = ObservedObject(wrappedValue: manager)
         self._speaker = ObservedObject(wrappedValue: speaker)
         self._queryText = State(initialValue: DictionaryTextNormalizer.normalize(term))
+        self._result = State(initialValue: initialResult)
         self.maxBodyHeight = max(120, maxBodyHeight)
         self.expanded = expanded
         self.onOpenSettings = onOpenSettings
@@ -52,7 +54,10 @@ public struct DictionaryLookupPopoverView: View {
             footer
         }
         .task(id: queryText) {
-            runLookup(queryText)
+            let normalized = DictionaryTextNormalizer.normalize(queryText)
+            if result?.normalizedQuery != normalized {
+                runLookup(queryText)
+            }
         }
         .onChange(of: manager.installedPacks) {
             runLookup(queryText)

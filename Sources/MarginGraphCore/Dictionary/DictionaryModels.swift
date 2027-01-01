@@ -86,11 +86,18 @@ public struct DictionaryLookupRequest: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let term: String
     public let anchorFrame: CGRect
+    public let initialResult: DictionaryLookupResult?
 
-    public init(id: UUID = UUID(), term: String, anchorFrame: CGRect) {
+    public init(
+        id: UUID = UUID(),
+        term: String,
+        anchorFrame: CGRect,
+        initialResult: DictionaryLookupResult? = nil
+    ) {
         self.id = id
         self.term = term
         self.anchorFrame = anchorFrame
+        self.initialResult = initialResult
     }
 }
 

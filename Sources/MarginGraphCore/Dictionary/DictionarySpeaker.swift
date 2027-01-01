@@ -8,12 +8,23 @@ public final class DictionarySpeaker: NSObject, ObservableObject, AVSpeechSynthe
 
     @Published public private(set) var speakingID: String?
 
-    private let synthesizer = AVSpeechSynthesizer()
+    private var synthesizer: AVSpeechSynthesizer?
     private var activeUtterance: AVSpeechUtterance?
 
     public override init() {
         super.init()
-        synthesizer.delegate = self
+    }
+
+    private func ensureSynthesizer() -> AVSpeechSynthesizer {
+        if let synthesizer {
+            return synthesizer
+        }
+        // Create AVSpeechSynthesizer lazily so opening the lookup popover never
+        // blocks the main thread spinning up the speech service until Speak is tapped.
+        let created = AVSpeechSynthesizer()
+        created.delegate = self
+        synthesizer = created
+        return created
     }
 
     /// Selects an appropriate BCP-47 voice language for the supplied term.
@@ -43,17 +54,18 @@ public final class DictionarySpeaker: NSObject, ObservableObject, AVSpeechSynthe
         guard !normalized.isEmpty else { return }
 
         let targetID = id ?? normalized
-        if speakingID == targetID && (synthesizer.isSpeaking || synthesizer.isPaused) {
+        if speakingID == targetID, let synthesizer, synthesizer.isSpeaking || synthesizer.isPaused {
             stop()
             return
         }
 
-        if synthesizer.isSpeaking || synthesizer.isPaused {
+        if let synthesizer, synthesizer.isSpeaking || synthesizer.isPaused {
             activeUtterance = nil
             synthesizer.stopSpeaking(at: .immediate)
         }
 
         guard let utterance = Self.makeUtterance(for: normalized, language: language) else { return }
+        let synthesizer = ensureSynthesizer()
         activateAudioSession()
         activeUtterance = utterance
         speakingID = targetID
@@ -64,7 +76,7 @@ public final class DictionarySpeaker: NSObject, ObservableObject, AVSpeechSynthe
     public func stop() {
         activeUtterance = nil
         speakingID = nil
-        if synthesizer.isSpeaking || synthesizer.isPaused {
+        if let synthesizer, synthesizer.isSpeaking || synthesizer.isPaused {
             synthesizer.stopSpeaking(at: .immediate)
         }
         deactivateAudioSession()
