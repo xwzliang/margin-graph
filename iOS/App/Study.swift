@@ -2965,7 +2965,22 @@ struct MapPaperPlacement: Equatable {
       buffer.reveal(visible, jumping: true)
     }
     centeredCard = card.id
-    scroll.setContentOffset(offset, animated: false)
+    let minX = -scroll.adjustedContentInset.left
+    let minY = -scroll.adjustedContentInset.top
+    let maxX = max(minX, scroll.contentSize.width - size.width + scroll.adjustedContentInset.right)
+    let maxY = max(minY, scroll.contentSize.height - size.height + scroll.adjustedContentInset.bottom)
+    let clampedOffset = CGPoint(x: min(maxX, max(minX, offset.x)), y: min(maxY, max(minY, offset.y)))
+    if UIAccessibility.isReduceMotionEnabled || scroll.window == nil {
+      scroll.setContentOffset(clampedOffset, animated: false)
+    } else {
+      UIView.animate(
+        withDuration: 0.28,
+        delay: 0,
+        options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]
+      ) {
+        scroll.setContentOffset(clampedOffset, animated: false)
+      }
+    }
     return true
   }
 
