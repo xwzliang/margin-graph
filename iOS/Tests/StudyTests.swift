@@ -8,6 +8,8 @@ import XCTest
 
 @testable import MarginGraph
 
+private typealias Document = MarginGraph.Document
+
 final class StudyTests: XCTestCase {
   @MainActor func testShortcutCaptureAndDelivery() throws {
     let store = Store()
