@@ -4634,6 +4634,7 @@ struct StudyWorkspaceView: View {
                 if dragStartPDFWidth == nil {
                     dragStartPDFWidth = currentPDFWidth
                     isDraggingSplitDivider = true
+                    NotificationCenter.default.post(name: .marginGraphClearTooltips, object: nil)
                 }
                 NSCursor.resizeLeftRight.set()
                 guard let start = dragStartPDFWidth else { return }
@@ -4675,7 +4676,8 @@ struct StudyWorkspaceView: View {
                     .enlargedHitTarget(width: 20, height: 26)
             }
             .buttonStyle(.plain)
-            .appTooltip("Collapse MindMap", shortcut: "⌘1")
+            .hoverHint(isDraggingSplitDivider ? "" : "Collapse MindMap (⌘1)")
+            .accessibilityLabel("Collapse MindMap")
         } trailing: {
             Button {
                 guard !isDraggingSplitDivider else { return }
@@ -4686,7 +4688,8 @@ struct StudyWorkspaceView: View {
                     .enlargedHitTarget(width: 20, height: 26)
             }
             .buttonStyle(.plain)
-            .appTooltip("Collapse Document", shortcut: "⌘4")
+            .hoverHint(isDraggingSplitDivider ? "" : "Collapse Document (⌘4)")
+            .accessibilityLabel("Collapse Document")
         }
         .contentShape(hitMask, eoFill: true)
         .onHover { inside in
