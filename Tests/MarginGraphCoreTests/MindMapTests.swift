@@ -1496,9 +1496,11 @@ final class MindMapTests: XCTestCase {
         // Must complete under 500ms
         XCTAssertLessThan(docOpenElapsed, 0.500, "Document open must complete under 500ms (took \(docOpenElapsed * 1000) ms)")
 
-        // If real Ahrens document is present, benchmark real PDF open as well
-        let ahrensPath = "/Users/broliang/Library/Containers/QReader.MarginStudyMac/Data/Documents/Ahrens_2017_How-to-take-smart-notes.pdf"
-        if FileManager.default.fileExists(atPath: ahrensPath) {
+        // If real Ahrens document is present in MarginGraph's own Documents folder, benchmark real PDF open as well
+        let ahrensPath = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/MarginGraph/Documents/Ahrens_2017_How-to-take-smart-notes.pdf")
+            .path
+        if FileManager.default.isReadableFile(atPath: ahrensPath) {
             let ahrensStart = CFAbsoluteTimeGetCurrent()
             let ahrensManager = try PDFDocumentManager(url: URL(fileURLWithPath: ahrensPath), md5: "f8d34c01a92ec9fafed7690faf90a0ee6e88f3586d079dec8692435db59ae091")
             let ahrensElapsed = CFAbsoluteTimeGetCurrent() - ahrensStart
