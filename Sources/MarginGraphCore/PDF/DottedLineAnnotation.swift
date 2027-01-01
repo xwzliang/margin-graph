@@ -18,7 +18,7 @@ public final class DottedLineAnnotation: PDFAnnotation {
                   forType: .square, withProperties: nil)
         lineStartPoint = CGPoint(x: line.x, y: y)
         lineEndPoint = CGPoint(x: line.x + line.width, y: y)
-        contents = "MarginGraph-card-emphasis"
+        marginGraphTag = "MarginGraph-card-emphasis"
     }
 
     public override init(bounds: CGRect, forType type: PDFAnnotationSubtype, withProperties properties: [AnyHashable : Any]?) {

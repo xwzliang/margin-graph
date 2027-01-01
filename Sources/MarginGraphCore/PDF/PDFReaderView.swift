@@ -472,7 +472,13 @@ extension PDFHighlightResolver {
     public static func createHighlightAnnotation(bounds: CGRect, color: NSColor, contents: String) -> PDFAnnotation {
         let annotation = PDFAnnotation(bounds: bounds, forType: .highlight, withProperties: nil)
         annotation.color = color
-        annotation.contents = contents
+        if contents.hasPrefix("MarginGraph-") {
+            // PDFKit on macOS 27+ renders a yellow speech-bubble note icon next to
+            // markup annotations whenever `contents` is non-nil (even empty string).
+            annotation.marginGraphTag = contents
+        } else if !contents.isEmpty {
+            annotation.contents = contents
+        }
         return annotation
     }
 }
@@ -975,7 +981,7 @@ public struct PDFReaderView: NSViewRepresentable {
             guard let page = document.page(at: line.page) else { continue }
             if let outline = line.lassoAnnotation() {
                 outline.color = accent
-                outline.contents = "MarginGraph-card-highlight"
+                outline.marginGraphTag = "MarginGraph-card-highlight"
                 ReaderAnnotations.add(outline, to: page, as: .base)
                 continue
             }
@@ -2658,7 +2664,7 @@ public final class InteractivePDFView: PDFView {
                 guard let page = doc.page(at: r.page) else { continue }
                 let rBox = CGRect(x: r.x - 4, y: r.y - 4, width: r.width + 8, height: r.height + 8)
                 let annotsToRemove = page.annotations.filter { annot in
-                    (annot is DottedLineAnnotation || annot.contents == "MarginGraph-card-emphasis") &&
+                    (annot is DottedLineAnnotation || annot.marginGraphTag == "MarginGraph-card-emphasis" || annot.contents == "MarginGraph-card-emphasis") &&
                     annot.bounds.intersects(rBox)
                 }
                 for annot in annotsToRemove {
@@ -4100,7 +4106,8 @@ public final class InteractivePDFView: PDFView {
                 CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height)
             }
             let matches = page.annotations.filter { annotation in
-                guard annotation.contents == "MarginGraph-card-highlight" else { return false }
+                guard annotation.marginGraphTag == "MarginGraph-card-highlight"
+                        || annotation.contents == "MarginGraph-card-highlight" else { return false }
                 let b = annotation.bounds
                 return targetRects.contains { r in
                     abs(b.minX - r.minX) < 2 && abs(b.minY - r.minY) < 2

@@ -60,7 +60,7 @@ public final class PDFHighlightImporter: @unchecked Sendable {
         for pageIdx in 0..<document.pageCount {
             guard let page = document.page(at: pageIdx) else { continue }
             for annot in page.annotations {
-                guard annot.contents?.hasPrefix("MarginGraph-") != true else { continue }
+                guard !annot.isMarginGraphAnnotation else { continue }
                 let type = annot.type ?? ""
                 if type == "Highlight" || type == "Underline" || type == "StrikeOut" {
                     return true
@@ -79,7 +79,7 @@ public final class PDFHighlightImporter: @unchecked Sendable {
         for pageIdx in 0..<document.pageCount {
             guard let page = document.page(at: pageIdx) else { continue }
             for annot in page.annotations {
-                guard annot.contents?.hasPrefix("MarginGraph-") != true else { continue }
+                guard !annot.isMarginGraphAnnotation else { continue }
                 let type = annot.type ?? ""
                 if type == "Highlight" || type == "Underline" || type == "StrikeOut" {
                     count += 1
@@ -289,7 +289,7 @@ public final class PDFHighlightImporter: @unchecked Sendable {
             if Task.isCancelled { break }
             guard let page = document.page(at: pageIdx) else { continue }
             for annot in page.annotations {
-                guard annot.contents?.hasPrefix("MarginGraph-") != true else { continue }
+                guard !annot.isMarginGraphAnnotation else { continue }
                 let type = annot.type ?? ""
                 guard type == "Highlight" || type == "Underline" || type == "StrikeOut" || type == "Squiggly" ||
                       (annot.contents?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) else {
@@ -537,7 +537,7 @@ public final class PDFHighlightImporter: @unchecked Sendable {
         for pageIdx in 0..<document.pageCount {
             guard let page = document.page(at: pageIdx) else { continue }
             let annots = page.annotations.filter { annot in
-                guard annot.contents?.hasPrefix("MarginGraph-") != true else { return false }
+                guard !annot.isMarginGraphAnnotation else { return false }
                 let type = annot.type ?? ""
                 return type == "Highlight" || type == "Underline" || type == "StrikeOut" ||
                     (annot.contents?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
@@ -993,7 +993,7 @@ public final class PDFHighlightImporter: @unchecked Sendable {
         for pageIdx in 0..<document.pageCount {
             guard let page = document.page(at: pageIdx) else { continue }
             let originalHighlights = page.annotations.filter { annot in
-                guard annot.contents?.hasPrefix("MarginGraph-") != true else { return false }
+                guard !annot.isMarginGraphAnnotation else { return false }
                 let type = annot.type ?? ""
                 return type == "Highlight" || type == "Underline" || type == "StrikeOut"
             }

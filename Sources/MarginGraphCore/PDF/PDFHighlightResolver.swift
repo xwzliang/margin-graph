@@ -4,6 +4,28 @@ private extension Character {
     var isIdeograph: Bool { unicodeScalars.first?.properties.isIdeographic == true }
 }
 
+public extension PDFAnnotation {
+    static let marginGraphTagKey = PDFAnnotationKey(rawValue: "/MarginGraphRole")
+
+    /// Internal tag stored outside `contents` so PDFKit on macOS 27+ does not
+    /// render a sticky-note bubble icon next to every highlight line.
+    var marginGraphTag: String? {
+        get { value(forAnnotationKey: Self.marginGraphTagKey) as? String }
+        set {
+            if let newValue {
+                setValue(newValue, forAnnotationKey: Self.marginGraphTagKey)
+            } else {
+                removeValue(forAnnotationKey: Self.marginGraphTagKey)
+            }
+        }
+    }
+
+    var isMarginGraphAnnotation: Bool {
+        marginGraphTag?.hasPrefix("MarginGraph-") == true
+            || contents?.hasPrefix("MarginGraph-") == true
+    }
+}
+
 extension HighlightRect {
     var lassoPath: CGPath? {
         guard let points = lassoPoints, (3...4096).contains(points.count) else { return nil }
