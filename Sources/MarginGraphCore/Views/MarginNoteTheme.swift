@@ -292,12 +292,13 @@ public enum NotebookDivider {
             self.cutouts = cutouts
         }
         public func path(in rect: CGRect) -> Path {
-            var path = Path(rect.insetBy(dx: -16, dy: -16))
+            var path = Path(rect)
             for cutout in cutouts where !cutout.rect.isNull && !cutout.rect.isEmpty {
-                path.addRoundedRect(
-                    in: cutout.rect,
+                let hole = Path(
+                    roundedRect: cutout.rect,
                     cornerSize: CGSize(width: cutout.cornerRadius, height: cutout.cornerRadius)
                 )
+                path = path.subtracting(hole)
             }
             return path
         }

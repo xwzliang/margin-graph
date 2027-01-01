@@ -137,7 +137,7 @@ private struct PaneHandle: View {
       .offset(x: (leading ? -1 : 1) * (NotebookDivider.touchSize / 2 + NotebookDivider.halfGap))
   }
 
-  private var grip: some View {
+  private func grip(hitMask: NotebookDivider.FloatingToolbarCutoutShape) -> some View {
     let across = split.across
     let drag = DragGesture(minimumDistance: 3, coordinateSpace: .global)
       .updating($translation) { value, state, _ in
@@ -176,7 +176,10 @@ private struct PaneHandle: View {
         .accessibilityAction(named: "Equal panes") { fraction = 0.5 }
     }
     .frame(width: 2 * NotebookDivider.reach, height: NotebookDivider.touchSize)
-    .contentShape(Rectangle())
+    // Apply the cutout only to hit-testing before the gesture so the pill
+    // artwork stays completely intact while nearby floating toolbar buttons
+    // (such as Edit Note) receive every tap.
+    .contentShape(hitMask, eoFill: true)
     // Every point on the pill can begin a resize. A double tap must win
     // over either single-tap action, even if it lands on a chevron.
     .gesture(drag.exclusively(before: equal.exclusively(before: tap)))
@@ -214,10 +217,9 @@ private struct PaneHandle: View {
             )
           }
           let gripMask = NotebookDivider.FloatingToolbarCutoutShape(cutouts: localCutouts)
-          grip.offset(x: across ? preview : 0, y: across ? 0 : preview)
+          grip(hitMask: gripMask)
+            .offset(x: across ? preview : 0, y: across ? 0 : preview)
             .frame(width: 2 * NotebookDivider.reach, height: NotebookDivider.touchSize)
-            .mask { gripMask.fill(style: FillStyle(eoFill: true)) }
-            .contentShape(gripMask, eoFill: true)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { gripFrame = $0 }
             .offset(x: x - NotebookDivider.reach, y: y - NotebookDivider.touchSize / 2)
         } else {
