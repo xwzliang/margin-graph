@@ -2315,6 +2315,22 @@ struct Reader: View {
   @State private var pdfNoteMenu: PDFNoteMenu.Target?
   @State private var deletingPassage: SavedPDFHighlight?
   @State private var lookupRequest: DictionaryLookupRequest?
+  @State private var quickCommentRequest: QuickCommentRequest?
+  @State private var quickTagRequest: QuickTagRequest?
+
+  private struct QuickCommentRequest: Identifiable {
+    let id = UUID()
+    let targetCard: NoteCard?
+    let excerpt: NoteCard?
+    let anchorFrame: CGRect
+  }
+
+  private struct QuickTagRequest: Identifiable {
+    let id = UUID()
+    var targetCard: NoteCard?
+    let excerpt: NoteCard?
+    let anchorFrame: CGRect
+  }
   @State private var showDictionarySettings = false
   @State private var appleDictionaryTerm: AppleDictionaryTerm?
   @State private var pomodoroSessionID = UUID()
@@ -4941,11 +4957,25 @@ struct Reader: View {
       switch command {
       case .copy: UIPasteboard.general.string = card.clipboardContent
       case .highlight(let index): mapAction(card.id, .color(index))
-      case .edit, .comment, .tag:
+      case .edit:
         (pages.view.superview as? ReaderPDFHost)?.selectionBar.dismissImmediately()
         pdfToolbarID = nil
         mapActions.toolbarID = nil
         editing = card
+      case .comment:
+        let anchor = lookupAnchor(for: highlight.lines)
+        (pages.view.superview as? ReaderPDFHost)?.selectionBar.dismissImmediately()
+        pdfToolbarID = nil
+        lookupRequest = nil
+        quickTagRequest = nil
+        quickCommentRequest = QuickCommentRequest(targetCard: card, excerpt: nil, anchorFrame: anchor)
+      case .tag:
+        let anchor = lookupAnchor(for: highlight.lines)
+        (pages.view.superview as? ReaderPDFHost)?.selectionBar.dismissImmediately()
+        pdfToolbarID = nil
+        lookupRequest = nil
+        quickCommentRequest = nil
+        quickTagRequest = QuickTagRequest(targetCard: card, excerpt: nil, anchorFrame: anchor)
       case .splitView:
         (pages.view.superview as? ReaderPDFHost)?.selectionBar.dismissImmediately()
         pdfToolbarID = nil
@@ -5120,8 +5150,18 @@ struct Reader: View {
         pages.view.clearSelection()
         applyLocalCardChange(creation.card)
         showSaved(creation.card)
-      case .comment, .tag:
-        editing = target ?? excerpt
+      case .comment:
+        let anchor = lookupAnchor(for: excerpt.highlightRects)
+        pages.view.clearSelection()
+        lookupRequest = nil
+        quickTagRequest = nil
+        quickCommentRequest = QuickCommentRequest(targetCard: target, excerpt: target == nil ? excerpt : nil, anchorFrame: anchor)
+      case .tag:
+        let anchor = lookupAnchor(for: excerpt.highlightRects)
+        pages.view.clearSelection()
+        lookupRequest = nil
+        quickCommentRequest = nil
+        quickTagRequest = QuickTagRequest(targetCard: target, excerpt: target == nil ? excerpt : nil, anchorFrame: anchor)
       case .lookUp: openLookUp(excerpt.highlightText, rects: excerpt.highlightRects)
       case .speak: DictionarySpeaker.shared.speak(excerpt.highlightText, id: "toolbar:\(DictionaryTextNormalizer.normalize(excerpt.highlightText))")
       case .research: research(excerpt.highlightText)
@@ -5240,15 +5280,109 @@ struct Reader: View {
             }
           }
         }
+        .overlay {
+          if let request = quickCommentRequest {
+            GeometryReader { geo in
+              InWindowPopoverContainer(
+                anchorFrame: request.anchorFrame,
+                containerWidth: geo.size.width,
+                containerHeight: geo.size.height,
+                popoverWidth: min(320, max(240, geo.size.width - 24)),
+                onDismiss: { quickCommentRequest = nil }
+              ) {
+                QuickCardCommentPopover(
+                  existingNotes: request.targetCard?.notesText ?? "",
+                  onAddComment: { comment in
+                    store.run {
+                      if let existing = request.targetCard {
+                        var updated = try db.getCard(id: existing.id) ?? existing
+                        let prior = updated
+                        let trimmedExisting = updated.notesText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        updated.notesText = trimmedExisting.isEmpty ? comment : updated.notesText + "\n\n" + comment
+                        updated.updatedAt = Date()
+                        let edit = PDFSelectionEdit(use: .notes, before: prior, after: updated)
+                        try edit.apply(in: db, forward: true)
+                        mapHistory.record(edit)
+                        applyLocalCardChange(try db.getCard(id: existing.id) ?? updated)
+                        selected = existing.id
+                      } else if var draft = request.excerpt {
+                        draft.notesText = comment
+                        let creation = try MapNoteCreation(card: draft, layer: layer).insert(in: db)
+                        mapHistory.record(creation)
+                        MobileFeedback.saved()
+                        applyLocalCardChange(creation.card)
+                        selected = creation.card.id
+                      }
+                    }
+                  },
+                  onClose: { quickCommentRequest = nil }
+                )
+              }
+            }
+          }
+        }
+        .overlay {
+          if let request = quickTagRequest {
+            GeometryReader { geo in
+              InWindowPopoverContainer(
+                anchorFrame: request.anchorFrame,
+                containerWidth: geo.size.width,
+                containerHeight: geo.size.height,
+                popoverWidth: min(300, max(240, geo.size.width - 24)),
+                onDismiss: { quickTagRequest = nil }
+              ) {
+                QuickCardTagPopover(
+                  initialTags: request.targetCard?.tags ?? [],
+                  recentCards: cards,
+                  onSaveTags: { updatedTags in
+                    store.run {
+                      if let existing = quickTagRequest?.targetCard ?? request.targetCard {
+                        var updated = try db.getCard(id: existing.id) ?? existing
+                        updated.tags = updatedTags
+                        updated.updatedAt = Date()
+                        try db.updateCard(updated)
+                        let saved = try db.getCard(id: existing.id) ?? updated
+                        quickTagRequest?.targetCard = saved
+                        applyLocalCardChange(saved)
+                        selected = saved.id
+                      } else if var draft = request.excerpt {
+                        draft.tags = updatedTags
+                        let creation = try MapNoteCreation(card: draft, layer: layer).insert(in: db)
+                        mapHistory.record(creation)
+                        MobileFeedback.saved()
+                        quickTagRequest?.targetCard = creation.card
+                        applyLocalCardChange(creation.card)
+                        selected = creation.card.id
+                      }
+                    }
+                  },
+                  onClose: { quickTagRequest = nil }
+                )
+              }
+            }
+          }
+        }
         .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.pdfNote: $0] }
-        .onChange(of: ObjectIdentifier(pdf)) { pdfNoteMenu = nil }
+        .onChange(of: ObjectIdentifier(pdf)) {
+          pdfNoteMenu = nil
+          quickCommentRequest = nil
+          quickTagRequest = nil
+        }
         .onChange(of: selected) { pdfNoteMenu = nil }
         .onChange(of: pdfTool) {
           pdfNoteMenu = nil
           if pdfTool != .marquee { captureOCR = false }
         }
-        .onChange(of: findingText) { pdfNoteMenu = nil }
-        .onDisappear { pdfNoteMenu = nil }
+        .onChange(of: findingText) {
+          pdfNoteMenu = nil
+          quickCommentRequest = nil
+          quickTagRequest = nil
+        }
+        .onDisappear {
+          pdfNoteMenu = nil
+          quickCommentRequest = nil
+          quickTagRequest = nil
+        }
       }
     } else if let book = pages.book, book.isSourceEPUB || Library.isDisguisedEPUB(book, at: store.library.source(book)) {
       VStack(spacing: 12) {

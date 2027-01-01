@@ -77,6 +77,8 @@ final class PDFToolbarTests: XCTestCase {
         pdfView.asTitleHandler = { _, _ in fired.insert("asTitle") }
         pdfView.addToCommentsHandler = { _, _ in fired.insert("addNote") }
         pdfView.lookUpHandler = { _, _ in fired.insert("lookUp") }
+        pdfView.commentHandler = { _, _, _ in fired.insert("comment") }
+        pdfView.tagHandler = { _, _, _ in fired.insert("tag") }
 
         window.orderBack(nil)
         pdfView.layoutSubtreeIfNeeded()
@@ -122,9 +124,30 @@ final class PDFToolbarTests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.005))
         }
 
-        for expected in ["edit", "splitView", "delete", "emphasize", "asTitle", "addNote", "color:0", "color:1", "color:2", "color:3", "color:4", "lookUp"] {
+        XCTAssertFalse(fired.contains("addNote"), "Add to comments must be hidden on a saved highlight toolbar")
+        for expected in ["edit", "splitView", "delete", "emphasize", "asTitle", "color:0", "color:1", "color:2", "color:3", "color:4", "lookUp", "comment", "tag"] {
             XCTAssertTrue(fired.contains(expected), "Expected toolbar button '\(expected)' to respond in Split View; fired=\(fired.sorted())")
         }
+    }
+
+    func testRecentTagStoreOrderingAndExclusion() {
+        let suite = "RecentTagStoreTest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        RecentTagStore.record(["#alpha", "beta", "gamma"], defaults: defaults)
+        RecentTagStore.record("beta", defaults: defaults)
+
+        let older = NoteCard(topicId: UUID(), title: "Old", highlightText: "", tags: ["oldTag", "gamma"], updatedAt: Date(timeIntervalSince1970: 10))
+        let newer = NoteCard(topicId: UUID(), title: "New", highlightText: "", tags: ["newTag", "shared"], updatedAt: Date(timeIntervalSince1970: 100))
+
+        let suggestions = RecentTagStore.suggestions(
+            excluding: ["alpha"],
+            cards: [older, newer],
+            limit: 10,
+            defaults: defaults
+        )
+        XCTAssertEqual(suggestions, ["beta", "gamma", "newTag", "shared", "oldTag"])
     }
 
     func testEmphasisToggleAndWholeMultiLineRemoval() throws {

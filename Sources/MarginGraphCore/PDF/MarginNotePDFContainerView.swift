@@ -41,6 +41,9 @@ public struct MarginNotePDFContainerView: View {
     public var onUpdateCardHighlight: ((UUID, UUID?, String, [HighlightRect], CGPoint, CGPoint) -> Void)?
     public var onAsTitle: ((UUID, String) -> Void)?
     public var onAddToComments: ((UUID, String) -> Void)?
+    public var onUpdateCardTags: ((UUID, [String]) -> Void)?
+    public var onCreateCardWithComment: ((PDFExcerpt, String) -> Void)?
+    public var onCreateCardWithTags: ((PDFExcerpt, [String]) -> UUID?)?
     public var onMerge: ((UUID, String, [HighlightRect]) -> Void)?
     public var onEmphasize: ((UUID, String, [HighlightRect]) -> Void)?
     public var onDeleteEmphasis: ((UUID, String, [HighlightRect]) -> Void)?
@@ -76,7 +79,25 @@ public struct MarginNotePDFContainerView: View {
     @State private var exportPDF = false
     @State private var showMoreOptionsPopover: Bool = false
     @State private var lookupRequest: DictionaryLookupRequest? = nil
+    @State private var quickCommentRequest: QuickCommentRequest? = nil
+    @State private var quickTagRequest: QuickTagRequest? = nil
     @State private var dismissToolbarToken: Int = 0
+
+    private struct QuickCommentRequest: Identifiable {
+        let id = UUID()
+        let cardID: UUID?
+        let excerpt: PDFExcerpt?
+        let existingNotes: String
+        let anchorFrame: CGRect
+    }
+
+    private struct QuickTagRequest: Identifiable {
+        let id = UUID()
+        var cardID: UUID?
+        let excerpt: PDFExcerpt?
+        let initialTags: [String]
+        let anchorFrame: CGRect
+    }
     @State private var showDictionarySettings: Bool = false
     @State private var pdfCanvasOrigin: CGPoint = .zero
     @State private var pdfReplacementHistory: (current: URL, history: PDFDocumentReplacement.History)?
@@ -129,6 +150,9 @@ public struct MarginNotePDFContainerView: View {
         onUpdateCardHighlight: ((UUID, UUID?, String, [HighlightRect], CGPoint, CGPoint) -> Void)? = nil,
         onAsTitle: ((UUID, String) -> Void)? = nil,
         onAddToComments: ((UUID, String) -> Void)? = nil,
+        onUpdateCardTags: ((UUID, [String]) -> Void)? = nil,
+        onCreateCardWithComment: ((PDFExcerpt, String) -> Void)? = nil,
+        onCreateCardWithTags: ((PDFExcerpt, [String]) -> UUID?)? = nil,
         onMerge: ((UUID, String, [HighlightRect]) -> Void)? = nil,
         onEmphasize: ((UUID, String, [HighlightRect]) -> Void)? = nil,
         onDeleteEmphasis: ((UUID, String, [HighlightRect]) -> Void)? = nil,
@@ -179,6 +203,9 @@ public struct MarginNotePDFContainerView: View {
         self.onUpdateCardHighlight = onUpdateCardHighlight
         self.onAsTitle = onAsTitle
         self.onAddToComments = onAddToComments
+        self.onUpdateCardTags = onUpdateCardTags
+        self.onCreateCardWithComment = onCreateCardWithComment
+        self.onCreateCardWithTags = onCreateCardWithTags
         self.onMerge = onMerge
         self.onEmphasize = onEmphasize
         self.onDeleteEmphasis = onDeleteEmphasis
@@ -605,9 +632,45 @@ public struct MarginNotePDFContainerView: View {
                         showBookmarksPopover = false
                         showTypographyPopover = false
                         showMoreOptionsPopover = false
+                        quickCommentRequest = nil
+                        quickTagRequest = nil
                         lookupRequest = DictionaryLookupRequest(term: term, anchorFrame: shifted)
                         dismissToolbarToken += 1
                         onSelectCard?(nil)
+                    },
+                    onComment: { cardID, excerpt, localRect in
+                        let shifted = localRect.offsetBy(dx: pdfCanvasOrigin.x, dy: pdfCanvasOrigin.y)
+                        showTableOfContentsPopover = false
+                        showBookmarksPopover = false
+                        showTypographyPopover = false
+                        showMoreOptionsPopover = false
+                        lookupRequest = nil
+                        quickTagRequest = nil
+                        let existing = cardID.flatMap { id in cards.first(where: { $0.id == id })?.notesText } ?? ""
+                        quickCommentRequest = QuickCommentRequest(
+                            cardID: cardID,
+                            excerpt: excerpt,
+                            existingNotes: existing,
+                            anchorFrame: shifted
+                        )
+                        dismissToolbarToken += 1
+                    },
+                    onTag: { cardID, excerpt, localRect in
+                        let shifted = localRect.offsetBy(dx: pdfCanvasOrigin.x, dy: pdfCanvasOrigin.y)
+                        showTableOfContentsPopover = false
+                        showBookmarksPopover = false
+                        showTypographyPopover = false
+                        showMoreOptionsPopover = false
+                        lookupRequest = nil
+                        quickCommentRequest = nil
+                        let existingTags = cardID.flatMap { id in cards.first(where: { $0.id == id })?.tags } ?? []
+                        quickTagRequest = QuickTagRequest(
+                            cardID: cardID,
+                            excerpt: excerpt,
+                            initialTags: existingTags,
+                            anchorFrame: shifted
+                        )
+                        dismissToolbarToken += 1
                     },
                     dismissToolbarToken: dismissToolbarToken,
                     onPageClick: onPageClick,
@@ -808,6 +871,58 @@ public struct MarginNotePDFContainerView: View {
                     }
                 }
                 .zIndex(210)
+
+                TransientOverlay(presented: quickCommentRequest != nil) {
+                    if let request = quickCommentRequest {
+                        InWindowPopoverContainer(
+                            anchorFrame: request.anchorFrame,
+                            containerWidth: containerGeometry.size.width,
+                            containerHeight: containerGeometry.size.height,
+                            popoverWidth: min(320, max(240, containerGeometry.size.width - 24)),
+                            onDismiss: { quickCommentRequest = nil }
+                        ) {
+                            QuickCardCommentPopover(
+                                existingNotes: request.existingNotes,
+                                onAddComment: { comment in
+                                    if let id = request.cardID {
+                                        onAddToComments?(id, comment)
+                                    } else if let excerpt = request.excerpt {
+                                        onCreateCardWithComment?(excerpt, comment)
+                                    }
+                                },
+                                onClose: { quickCommentRequest = nil }
+                            )
+                        }
+                    }
+                }
+                .zIndex(211)
+
+                TransientOverlay(presented: quickTagRequest != nil) {
+                    if let request = quickTagRequest {
+                        InWindowPopoverContainer(
+                            anchorFrame: request.anchorFrame,
+                            containerWidth: containerGeometry.size.width,
+                            containerHeight: containerGeometry.size.height,
+                            popoverWidth: min(300, max(240, containerGeometry.size.width - 24)),
+                            onDismiss: { quickTagRequest = nil }
+                        ) {
+                            QuickCardTagPopover(
+                                initialTags: request.initialTags,
+                                recentCards: cards,
+                                onSaveTags: { updatedTags in
+                                    if let id = quickTagRequest?.cardID ?? request.cardID {
+                                        onUpdateCardTags?(id, updatedTags)
+                                    } else if let excerpt = request.excerpt,
+                                              let createdID = onCreateCardWithTags?(excerpt, updatedTags) {
+                                        quickTagRequest?.cardID = createdID
+                                    }
+                                },
+                                onClose: { quickTagRequest = nil }
+                            )
+                        }
+                    }
+                }
+                .zIndex(212)
 
                 ZStack(alignment: .bottom) {
                     if showGoToPageDialog {

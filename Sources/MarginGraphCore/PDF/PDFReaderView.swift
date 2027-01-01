@@ -625,6 +625,8 @@ public struct PDFReaderView: NSViewRepresentable {
     public var onEmphasize: ((UUID, String, [HighlightRect]) -> Void)?
     public var onDeleteEmphasis: ((UUID, String, [HighlightRect]) -> Void)?
     public var onLookUp: ((String, CGRect) -> Void)?
+    public var onComment: ((UUID?, PDFExcerpt?, CGRect) -> Void)?
+    public var onTag: ((UUID?, PDFExcerpt?, CGRect) -> Void)?
     public var dismissToolbarToken: Int = 0
     public var onPageClick: (() -> Void)?
     public var onScroll: (() -> Void)?
@@ -664,6 +666,8 @@ public struct PDFReaderView: NSViewRepresentable {
         onEmphasize: ((UUID, String, [HighlightRect]) -> Void)? = nil,
         onDeleteEmphasis: ((UUID, String, [HighlightRect]) -> Void)? = nil,
         onLookUp: ((String, CGRect) -> Void)? = nil,
+        onComment: ((UUID?, PDFExcerpt?, CGRect) -> Void)? = nil,
+        onTag: ((UUID?, PDFExcerpt?, CGRect) -> Void)? = nil,
         dismissToolbarToken: Int = 0,
         onPageClick: (() -> Void)? = nil,
         onScroll: (() -> Void)? = nil
@@ -699,6 +703,8 @@ public struct PDFReaderView: NSViewRepresentable {
         self.onEmphasize = onEmphasize
         self.onDeleteEmphasis = onDeleteEmphasis
         self.onLookUp = onLookUp
+        self.onComment = onComment
+        self.onTag = onTag
         self.dismissToolbarToken = dismissToolbarToken
         self.onPageClick = onPageClick
         self.onScroll = onScroll
@@ -917,6 +923,8 @@ public struct PDFReaderView: NSViewRepresentable {
         view.emphasizeHandler = onEmphasize
         view.deleteEmphasisHandler = onDeleteEmphasis
         view.lookUpHandler = onLookUp
+        view.commentHandler = onComment
+        view.tagHandler = onTag
         view.onPageClick = onPageClick
         view.onScroll = onScroll
         view.excerptFactory = { pageIndex, bounds, text in
@@ -1411,6 +1419,8 @@ public final class InteractivePDFView: PDFView {
     var emphasizeHandler: ((UUID, String, [HighlightRect]) -> Void)?
     var deleteEmphasisHandler: ((UUID, String, [HighlightRect]) -> Void)?
     var lookUpHandler: ((String, CGRect) -> Void)?
+    var commentHandler: ((UUID?, PDFExcerpt?, CGRect) -> Void)?
+    var tagHandler: ((UUID?, PDFExcerpt?, CGRect) -> Void)?
 
     struct EmphasisHitInfo: Equatable {
         let cardID: UUID
@@ -2463,14 +2473,10 @@ public final class InteractivePDFView: PDFView {
                 self?.handleToolbarResearch()
             },
             onComment: { [weak self] in
-                if let id = self?.selectedCardID {
-                    self?.editCardHandler?(id)
-                }
+                self?.handleToolbarComment()
             },
             onTag: { [weak self] in
-                if let id = self?.selectedCardID {
-                    self?.editCardHandler?(id)
-                }
+                self?.handleToolbarTag()
             },
             hasTargetCard: hasTargetCard,
             isWithinTargetHighlight: isWithinTargetHighlight,
@@ -2700,16 +2706,51 @@ public final class InteractivePDFView: PDFView {
         return textToSearch.isEmpty ? nil : textToSearch
     }
 
-    private func handleToolbarLookUp() {
-        guard let text = selectedTextForLookup() else { return }
-        let anchorRect: CGRect
+    private func currentToolbarAnchorRect() -> CGRect {
         if let toolbar = toolbarHostingView, !toolbar.isHidden {
             let f = toolbar.frame
-            anchorRect = CGRect(x: f.minX, y: bounds.height - f.maxY, width: f.width, height: f.height)
-        } else {
-            anchorRect = CGRect(x: bounds.midX - 10, y: bounds.midY - 10, width: 20, height: 20)
+            return CGRect(x: f.minX, y: bounds.height - f.maxY, width: f.width, height: f.height)
         }
-        lookUpHandler?(text, anchorRect)
+        return CGRect(x: bounds.midX - 10, y: bounds.midY - 10, width: 20, height: 20)
+    }
+
+    private func makePendingExcerpt() -> PDFExcerpt? {
+        guard let pending = pendingSelection, let document else { return nil }
+        let startPageIdx = pageIndex(of: pending.startPage, in: document) ?? 0
+        let rect = pending.selection.bounds(for: pending.startPage)
+        return PDFExcerpt(
+            bookMD5: bookMD5,
+            pageIndex: startPageIdx,
+            bounds: rect,
+            text: pending.text,
+            croppedImageData: nil,
+            highlightRects: pending.rects,
+            startPos: pending.startPoint,
+            endPos: pending.endPoint
+        )
+    }
+
+    private func handleToolbarLookUp() {
+        guard let text = selectedTextForLookup() else { return }
+        lookUpHandler?(text, currentToolbarAnchorRect())
+    }
+
+    private func handleToolbarComment() {
+        let anchor = currentToolbarAnchorRect()
+        if let id = targetCardID ?? selectedCardID {
+            commentHandler?(id, nil, anchor)
+        } else if let excerpt = makePendingExcerpt() {
+            commentHandler?(nil, excerpt, anchor)
+        }
+    }
+
+    private func handleToolbarTag() {
+        let anchor = currentToolbarAnchorRect()
+        if let id = targetCardID ?? selectedCardID {
+            tagHandler?(id, nil, anchor)
+        } else if let excerpt = makePendingExcerpt() {
+            tagHandler?(nil, excerpt, anchor)
+        }
     }
 
     private func handleToolbarSpeak() {

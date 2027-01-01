@@ -192,7 +192,9 @@ struct PDFSelectionCommands: View {
     @ViewBuilder private var targetActions: some View {
         if hasTarget {
             textButton("As title", .asTitle).disabled(!hasText)
-            textButton("Add note", .addNote).disabled(!hasText)
+            if selectedColor == nil {
+                textButton("Add to comments", .addNote).disabled(!hasText)
+            }
             textButton("Merge", .merge).disabled(selectedColor != nil)
         }
     }

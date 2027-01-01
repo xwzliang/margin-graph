@@ -1022,8 +1022,11 @@ struct Editor: View {
           try MapCardEdit.checkUnchanged(original, stored: db.getCard(id: original.id))
           return .deletion(try db.removeNotebookCard(card))
         }
+        let previousTags = Set(saved.tags)
         saved.tags = CardEditorTags.adding(tagInput, to: saved.tags, commaSeparated: true)
           .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let addedTags = saved.tags.filter { !previousTags.contains($0) }
+        if !addedTags.isEmpty { RecentTagStore.record(addedTags) }
         if let opening, !textLink, try db.getCard(id: opening)?.topicId != card.topicId {
           throw DatabaseError.open("The linked card is no longer in this notebook.")
         }
@@ -1211,7 +1214,7 @@ struct Editor: View {
               TechnicalCommentPreview(source: card.notesText)
             }
             .listRowInsets(EdgeInsets(top: 9, leading: 20, bottom: 9, trailing: 20))
-            CardEditorTags(tags: $card.tags, input: $tagInput, acceptsCommaSeparated: true)
+            CardEditorTags(tags: $card.tags, input: $tagInput, acceptsCommaSeparated: true, recentCards: cards)
               .background { CardWritingViewport() }
               .listRowInsets(EdgeInsets(top: 9, leading: 20, bottom: 9, trailing: 20))
             if original != nil {

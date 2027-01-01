@@ -3223,6 +3223,69 @@ final class AppModel: ObservableObject {
         Swift.print("[App] addCommentFromSelection cardID=\(cardID) appendedText='\(text)'")
     }
 
+    func updateCardTags(cardID: UUID, tags: [String]) {
+        let cached = mindMapCards.first(where: { $0.id == cardID })
+            ?? documentCards.first(where: { $0.id == cardID })
+        guard let oldCard = cached ?? (try? database.getCard(id: cardID)) else { return }
+        guard oldCard.tags != tags else { return }
+        var card = oldCard
+        card.tags = tags
+        card.updatedAt = Date()
+        updateCard(card)
+    }
+
+    func createExcerptWithComment(_ excerpt: PDFExcerpt, comment: String) {
+        let topicID = selectedTopicID ?? ensureTopic().id
+        var card = ExcerptCoordinator.makeCard(from: excerpt, topicId: topicID, colorIndex: 0)
+        card.notesText = comment
+        persistFastTextExcerpt(card, excerpt: excerpt)
+    }
+
+    func createExcerptWithTags(_ excerpt: PDFExcerpt, tags: [String]) -> UUID {
+        let topicID = selectedTopicID ?? ensureTopic().id
+        var card = ExcerptCoordinator.makeCard(from: excerpt, topicId: topicID, colorIndex: 0)
+        card.tags = tags
+        persistFastTextExcerpt(card, excerpt: excerpt)
+        return card.id
+    }
+
+    private func persistFastTextExcerpt(_ card: NoteCard, excerpt: PDFExcerpt) {
+        let db = self.database
+        let prior = pendingCardWrite
+        mindMapCards.append(card)
+        if let active = activeDocument, Database.bookHashesMatch(active.md5, excerpt.bookMD5) {
+            documentCards.append(card)
+        }
+        selectedCardID = card.id
+        selectedPDFCard = card
+        activeToolbarOwner = .pdf
+        jumpTarget = nil
+        pendingCardWrite = Task { [weak self] in
+            await prior?.value
+            let error: Error? = await Task.detached(priority: .userInitiated) {
+                do {
+                    try db.insertCard(card)
+                    return nil
+                } catch {
+                    return error
+                }
+            }.value
+            await MainActor.run { [weak self] in
+                guard let self, self.database === db else { return }
+                if let error {
+                    self.mindMapCards.removeAll { $0.id == card.id }
+                    self.documentCards.removeAll { $0.id == card.id }
+                    self.dueFlashcards.removeAll { $0.id == card.id }
+                    if self.selectedCardID == card.id {
+                        self.selectedCardID = nil
+                        self.selectedPDFCard = nil
+                    }
+                    self.databaseErrorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
     func mergeSelectionIntoCard(cardID: UUID, text: String, rects: [HighlightRect]) {
         guard let oldCard = try? database.getCard(id: cardID) else { return }
         var card = oldCard
@@ -4963,6 +5026,15 @@ struct StudyWorkspaceView: View {
                 },
                 onAddToComments: { cardID, text in
                     model.addCommentFromSelection(cardID: cardID, text: text)
+                },
+                onUpdateCardTags: { cardID, tags in
+                    model.updateCardTags(cardID: cardID, tags: tags)
+                },
+                onCreateCardWithComment: { excerpt, comment in
+                    model.createExcerptWithComment(excerpt, comment: comment)
+                },
+                onCreateCardWithTags: { excerpt, tags in
+                    model.createExcerptWithTags(excerpt, tags: tags)
                 },
                 onMerge: { cardID, text, rects in
                     model.mergeSelectionIntoCard(cardID: cardID, text: text, rects: rects)

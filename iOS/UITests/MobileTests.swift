@@ -5887,15 +5887,8 @@ extension MobileTests {
     XCTAssertTrue(color.isHittable)
     color.tap()
     XCTAssertTrue(color.isSelected)
-    let note = bar.buttons["pdf-selection-Add note"]
-    for _ in 0..<4 {
-      if note.exists && bar.frame.contains(note.frame) { break }
-      bar.swipeRight()
-    }
-    note.tap()
-    XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
-    center.tap()
-    XCTAssertTrue(bar.waitForExistence(timeout: 6))
+    XCTAssertFalse(bar.buttons["pdf-selection-Add to comments"].exists)
+    XCTAssertTrue(bar.buttons["pdf-selection-Add Comment"].exists)
     if image {
       let edit = bar.buttons["pdf-selection-Edit Note"]
       for _ in 0..<4 {

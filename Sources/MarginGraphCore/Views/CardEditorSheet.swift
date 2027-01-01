@@ -59,6 +59,7 @@ public struct CardEditorSheet: View {
     @State private var tags: [String]
     @State private var saveError: String?
     @State private var newTagText: String = ""
+    @State private var topicCards: [NoteCard] = []
     @FocusState private var isTitleFocused: Bool
     #if os(macOS)
     @State private var titleReturnMonitor: Any?
@@ -217,7 +218,7 @@ public struct CardEditorSheet: View {
                         TechnicalCommentPreview(source: notesText)
                     }
 
-                    CardEditorTags(tags: $tags, input: $newTagText)
+                    CardEditorTags(tags: $tags, input: $newTagText, recentCards: topicCards)
 
                     // Delete Button
                     if let onDelete {
@@ -264,6 +265,14 @@ public struct CardEditorSheet: View {
         .alert("Could not save", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
             Button("OK") { saveError = nil }
         } message: { Text(saveError ?? "") }
+        .task(id: card.topicId) {
+            guard let database else { return }
+            let topicId = card.topicId
+            let loaded = await Task.detached(priority: .userInitiated) {
+                (try? database.cardsForTopic(id: topicId)) ?? []
+            }.value
+            if !Task.isCancelled { topicCards = loaded }
+        }
     }
 
     private var plainNotes: some View {
@@ -291,7 +300,10 @@ public struct CardEditorSheet: View {
         updated.notesText = notesText
         updated.richComments = richComments
         updated.colorIndex = colorIndex
+        let addedTags = CardEditorTags.adding(newTagText, to: tags, commaSeparated: false)
+            .filter { !tags.contains($0) }
         updated.tags = CardEditorTags.adding(newTagText, to: tags, commaSeparated: false)
+        if !addedTags.isEmpty { RecentTagStore.record(addedTags) }
         updated.updatedAt = Date()
         do {
             #if os(iOS)
@@ -412,10 +424,65 @@ struct CardEditorPalette: View {
     }
 }
 
+public enum RecentTagStore {
+    private static let key = "marginGraph.recentTags"
+    private static let maxStored = 20
+
+    public static func load(defaults: UserDefaults = .standard) -> [String] {
+        defaults.stringArray(forKey: key) ?? []
+    }
+
+    public static func record(_ tag: String, defaults: UserDefaults = .standard) {
+        record([tag], defaults: defaults)
+    }
+
+    public static func record(_ tags: [String], defaults: UserDefaults = .standard) {
+        let cleaned = tags.map {
+            $0.replacingOccurrences(of: "#", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        }.filter { !$0.isEmpty }
+        guard !cleaned.isEmpty else { return }
+        var list = load(defaults: defaults)
+        for tag in cleaned.reversed() {
+            list.removeAll { $0 == tag }
+            list.insert(tag, at: 0)
+        }
+        if list.count > maxStored { list = Array(list.prefix(maxStored)) }
+        defaults.set(list, forKey: key)
+    }
+
+    public static func suggestions(
+        excluding current: [String],
+        cards: [NoteCard] = [],
+        limit: Int = 12,
+        defaults: UserDefaults = .standard
+    ) -> [String] {
+        let excluded = Set(current)
+        var seen = Set<String>()
+        var result: [String] = []
+        func append(_ raw: String) {
+            let tag = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !tag.isEmpty, !excluded.contains(tag), seen.insert(tag).inserted else { return }
+            result.append(tag)
+        }
+        for tag in load(defaults: defaults) {
+            append(tag)
+            if result.count >= limit { return result }
+        }
+        for card in cards.sorted(by: { $0.updatedAt > $1.updatedAt }) {
+            for tag in card.tags {
+                append(tag)
+                if result.count >= limit { return result }
+            }
+        }
+        return result
+    }
+}
+
 struct CardEditorTags: View {
     @Binding var tags: [String]
     @Binding var input: String
     var acceptsCommaSeparated = false
+    var recentCards: [NoteCard] = []
 
     static func adding(_ input: String, to tags: [String], commaSeparated: Bool) -> [String] {
         var result = tags
@@ -426,9 +493,24 @@ struct CardEditorTags: View {
         return result
     }
 
+    private var recentSuggestions: [String] {
+        RecentTagStore.suggestions(excluding: tags, cards: recentCards, limit: 10)
+    }
+
     private func add() {
-        tags = Self.adding(input, to: tags, commaSeparated: acceptsCommaSeparated)
+        let previous = Set(tags)
+        let updated = Self.adding(input, to: tags, commaSeparated: acceptsCommaSeparated)
+        let added = updated.filter { !previous.contains($0) }
+        tags = updated
+        if !added.isEmpty { RecentTagStore.record(added) }
         input = ""
+    }
+
+    private func pick(_ tag: String) {
+        if !tags.contains(tag) {
+            tags.append(tag)
+        }
+        RecentTagStore.record(tag)
     }
 
     var body: some View {
@@ -462,6 +544,304 @@ struct CardEditorTags: View {
                     .buttonStyle(.bordered)
                     .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+            let suggestions = recentSuggestions
+            if !suggestions.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Recent")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 6) {
+                            ForEach(suggestions, id: \.self) { tag in
+                                Button { pick(tag) } label: {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "plus")
+                                            .font(.system(size: 8, weight: .bold))
+                                        Text("#" + tag)
+                                            .font(.system(size: 11, weight: .medium))
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+                                    .foregroundStyle(.primary)
+                                    #if os(iOS)
+                                    .frame(minHeight: 34)
+                                    #endif
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Add recent tag " + tag)
+                                .accessibilityIdentifier("cardEditor.recentTag." + tag)
+                            }
+                        }
+                    }
+                    .scrollIndicators(.hidden)
+                }
+                .padding(.top, 2)
+            }
+        }
+    }
+}
+
+public struct QuickCardTagPopover: View {
+    public var initialTags: [String]
+    public var recentCards: [NoteCard]
+    public var onSaveTags: ([String]) -> Void
+    public var onClose: () -> Void
+
+    @State private var currentTags: [String]
+    @State private var input: String = ""
+    @FocusState private var isInputFocused: Bool
+
+    public init(
+        initialTags: [String],
+        recentCards: [NoteCard] = [],
+        onSaveTags: @escaping ([String]) -> Void,
+        onClose: @escaping () -> Void
+    ) {
+        self.initialTags = initialTags
+        self.recentCards = recentCards
+        self.onSaveTags = onSaveTags
+        self.onClose = onClose
+        _currentTags = State(initialValue: initialTags)
+    }
+
+    private var suggestions: [String] {
+        RecentTagStore.suggestions(excluding: currentTags, cards: recentCards, limit: 12)
+    }
+
+    private func addInput() {
+        let previous = Set(currentTags)
+        let updated = CardEditorTags.adding(input, to: currentTags, commaSeparated: true)
+        let added = updated.filter { !previous.contains($0) }
+        guard !added.isEmpty else {
+            input = ""
+            return
+        }
+        currentTags = updated
+        RecentTagStore.record(added)
+        input = ""
+        onSaveTags(updated)
+    }
+
+    private func toggleRecent(_ tag: String) {
+        guard !currentTags.contains(tag) else { return }
+        currentTags.append(tag)
+        RecentTagStore.record(tag)
+        onSaveTags(currentTags)
+    }
+
+    private func remove(_ tag: String) {
+        currentTags.removeAll { $0 == tag }
+        onSaveTags(currentTags)
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Tags", systemImage: "tag")
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer()
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close Tags")
+                .keyboardShortcut(.cancelAction)
+            }
+
+            if !currentTags.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(currentTags, id: \.self) { tag in
+                            Button { remove(tag) } label: {
+                                HStack(spacing: 4) {
+                                    Text("#" + tag).font(.system(size: 11.5, weight: .medium))
+                                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color.blue.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
+                                .foregroundStyle(.blue)
+                                #if os(iOS)
+                                .frame(minHeight: 34)
+                                #endif
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Remove tag " + tag)
+                        }
+                    }
+                }
+                .scrollIndicators(.hidden)
+            }
+
+            HStack(spacing: 6) {
+                TextField("New tag...", text: $input)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12.5))
+                    .focused($isInputFocused)
+                    .onSubmit(addInput)
+                    .accessibilityIdentifier("quickTag.input")
+                Button("Add", action: addInput)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("quickTag.add")
+            }
+
+            let recent = suggestions
+            if !recent.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Recent")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 6)], alignment: .leading, spacing: 6) {
+                        ForEach(recent, id: \.self) { tag in
+                            Button { toggleRecent(tag) } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 8, weight: .bold))
+                                    Text("#" + tag)
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+                                .foregroundStyle(.primary)
+                                #if os(iOS)
+                                .frame(minHeight: 34)
+                                #endif
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Add recent tag " + tag)
+                            .accessibilityIdentifier("quickTag.recent." + tag)
+                        }
+                    }
+                }
+            }
+
+            HStack {
+                Spacer()
+                Button("Done", action: onClose)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("quickTag.done")
+            }
+        }
+        .padding(12)
+        .onAppear {
+            isInputFocused = true
+        }
+    }
+}
+
+public struct QuickCardCommentPopover: View {
+    public var existingNotes: String
+    public var onAddComment: (String) -> Void
+    public var onClose: () -> Void
+
+    @State private var draft: String = ""
+    @FocusState private var isEditorFocused: Bool
+
+    public init(
+        existingNotes: String = "",
+        onAddComment: @escaping (String) -> Void,
+        onClose: @escaping () -> Void
+    ) {
+        self.existingNotes = existingNotes
+        self.onAddComment = onAddComment
+        self.onClose = onClose
+    }
+
+    private var trimmed: String {
+        draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func submit() {
+        let value = trimmed
+        guard !value.isEmpty else { return }
+        onAddComment(value)
+        onClose()
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Add Comment", systemImage: "text.bubble")
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer()
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close Add Comment")
+                .keyboardShortcut(.cancelAction)
+            }
+
+            let existing = existingNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !existing.isEmpty {
+                Text(existing)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+            }
+
+            ZStack(alignment: .topLeading) {
+                if draft.isEmpty {
+                    Text("Write a comment...")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.tertiary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 8)
+                        .allowsHitTesting(false)
+                }
+                TextEditor(text: $draft)
+                    .font(.system(size: 12.5))
+                    .padding(4)
+                    .frame(minHeight: 72, maxHeight: 130)
+                    .scrollContentBackground(.hidden)
+                    .focused($isEditorFocused)
+                    .accessibilityLabel("Comment text")
+                    .accessibilityIdentifier("quickComment.input")
+            }
+            #if os(macOS)
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+            #else
+            .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 6))
+            #endif
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.35), lineWidth: 1))
+
+            HStack {
+                Button("Cancel", action: onClose)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                Spacer()
+                Button("Add Comment", action: submit)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(trimmed.isEmpty)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .accessibilityIdentifier("quickComment.save")
+            }
+        }
+        .padding(12)
+        .onAppear {
+            isEditorFocused = true
         }
     }
 }
