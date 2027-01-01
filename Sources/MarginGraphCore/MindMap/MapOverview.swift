@@ -383,8 +383,8 @@ struct MapOverview: View {
                         .background(Circle().fill(MarginNoteTheme.documentPaper.opacity(0.82)))
                         .padding(4)
                         #if os(iOS)
-                        .frame(width: 44, height: 44, alignment: .topTrailing)
-                        .contentShape(Rectangle())
+                        .frame(width: 24, height: 24, alignment: .topTrailing)
+                        .contentShape(Circle())
                         #endif
                 }
                 .buttonStyle(.plain)
