@@ -5925,3 +5925,6 @@ Build the two macOS products separately via `bash scripts/build-mac-bundle.sh re
 - **iOS MindMap Overview Close Button Hit Target (`MapOverview.swift`)**:
   - **Trap**: A `44×44` rectangular hit box on the close button covered nearly a third of the `150×100` minimap's width and almost half its height, accidentally hiding the overview when tapping nearby areas to pan.
   - **Rule**: Bound the iOS `Hide Overview Window` hit area to `24×24` with `.contentShape(Circle())` matching the visible `16×16` badge plus `4pt` padding.
+- **iOS PDF Scale Not Adapting on Split/Document Switch (`Reader.swift`)**:
+  - **Trap**: Switching between Split View and Document View moves `topBars` between the `VStack` and `.overlay(alignment: .top)`, changing both pane width and height. At the same time, setting `pdf.scaleFactor = fit` inside `ReaderPDFHost.layoutSubviews()` silently turned `pdf.autoScales` off in PDFKit. That broke the `pdf.autoScales || abs(pdf.bounds.height - bounds.height) < 0.5` resize guard, leaving the PDF stuck at the previous mode's scale.
+  - **Rule**: Track `documentOnly` transitions on `ReaderPDFHost` with `pendingModeRefit` so switching between Split View and Document View always refits the PDF, and re-enable `pdf.autoScales = true` after programmatically applying `pdf.scaleFactor = fit` (keeping pinch preservation on same-mode rotations).

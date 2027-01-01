@@ -15764,4 +15764,95 @@ extension MobileTests {
     wait(app.buttons["Edit selected card"].firstMatch, "exists == true", "Card toolbar should appear immediately")
     wait(pdfTab(at: "2 / 2", in: app), "exists == true", "Selecting card should jump PDF pane to linked page")
   }
+
+  func testPDFScaleAdaptsAcrossSplitAndDocumentSwitch() {
+    continueAfterFailure = false
+    guard UIDevice.current.userInterfaceIdiom == .pad else { return }
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+
+    let heading = app.otherElements["Field notes"].firstMatch
+    XCTAssertTrue(heading.waitForExistence(timeout: 8), app.debugDescription)
+    let splitPane = app.otherElements["document.pane"].firstMatch
+    XCTAssertTrue(splitPane.waitForExistence(timeout: 5))
+    let initialWidth = heading.frame.width
+    let initialPaneWidth = splitPane.frame.width
+
+    // Drag the divider first so ReaderPDFHost applies scaleFactor = fit
+    // (which previously disabled PDFView.autoScales).
+    let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
+    XCTAssertTrue(grip.waitForExistence(timeout: 5))
+    let start = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    start.press(forDuration: 0.15, thenDragTo: start.withOffset(CGVector(dx: -80, dy: 0)))
+
+    let resized = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      abs(splitPane.frame.width - initialPaneWidth) > 30
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [resized], timeout: 5), .completed)
+    let resizedWidth = heading.frame.width
+    let resizedPaneWidth = splitPane.frame.width
+    XCTAssertGreaterThan(resizedWidth, initialWidth * 1.05,
+                         "PDF heading should grow when widening split pane (\(initialWidth) -> \(resizedWidth))")
+
+    // Switch Split View -> Document View (moves topBars out of the VStack,
+    // changing both width and height).
+    app.buttons["Collapse study pane"].firstMatch.tap()
+    let reading = app.otherElements["document.reading"].firstMatch
+    XCTAssertTrue(reading.waitForExistence(timeout: 5))
+    let expanded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      heading.exists && heading.frame.width > resizedWidth * 1.2
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [expanded], timeout: 5), .completed,
+                   "PDF heading failed to expand in Document View (resized \(resizedWidth), now \(heading.frame.width))")
+    let docWidth = heading.frame.width
+
+    // Switch Document View -> Split View and verify scale shrinks back.
+    app.typeKey("2", modifierFlags: .command)
+    XCTAssertTrue(splitPane.waitForExistence(timeout: 5))
+    let shrunken = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      heading.exists && heading.frame.width < docWidth * 0.8
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [shrunken], timeout: 5), .completed,
+                   "PDF heading failed to shrink back in Split View (doc \(docWidth), now \(heading.frame.width), pane \(resizedPaneWidth))")
+    let restoredSplitWidth = heading.frame.width
+    XCTAssertEqual(restoredSplitWidth, resizedWidth, accuracy: 4,
+                   "Restored Split View heading width should match previous Split View width")
+
+    // Pinch in Split View (disables PDFView.autoScales), then switch to
+    // Document View and verify scale still adapts to the full window width.
+    splitPane.pinch(withScale: 1.5, velocity: 1)
+    let zoomed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      heading.exists && heading.frame.width > restoredSplitWidth * 1.1
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [zoomed], timeout: 5), .completed)
+    app.buttons["Collapse study pane"].firstMatch.tap()
+    XCTAssertTrue(reading.waitForExistence(timeout: 5))
+    let refitInDoc = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      heading.exists && abs(heading.frame.width - docWidth) <= 6
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [refitInDoc], timeout: 5), .completed,
+                   "PDF heading failed to refit after pinch + Split->Document switch (expected ~\(docWidth), got \(heading.frame.width))")
+
+    // Also switch back from Document View -> Split View with a pinch active
+    // and verify Split View refits cleanly to the pane width.
+    reading.pinch(withScale: 1.4, velocity: 1)
+    let docZoomed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      heading.exists && heading.frame.width > docWidth * 1.1
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [docZoomed], timeout: 5), .completed)
+    app.typeKey("2", modifierFlags: .command)
+    XCTAssertTrue(splitPane.waitForExistence(timeout: 5))
+    let refitInSplit = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      heading.exists && abs(heading.frame.width - resizedWidth) <= 6
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [refitInSplit], timeout: 5), .completed,
+                   "PDF heading failed to refit after pinch + Document->Split switch (expected ~\(resizedWidth), got \(heading.frame.width))")
+  }
 }

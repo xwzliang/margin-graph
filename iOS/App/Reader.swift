@@ -51,6 +51,14 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
   weak var externalOverlays: ReaderPDFOverlayHost?
   private weak var observedScroll: UIScrollView?
   private var lastScrollSignal: TimeInterval = 0
+  private var pendingModeRefit = false
+  var documentOnly: Bool? {
+    didSet {
+      guard let oldValue, let documentOnly, oldValue != documentOnly else { return }
+      pendingModeRefit = true
+      setNeedsLayout()
+    }
+  }
 
   private lazy var textPan: UIPanGestureRecognizer = {
     let pan = UIPanGestureRecognizer(target: self, action: #selector(selectText))
@@ -240,7 +248,9 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
     attachScrollObserverIfNeeded()
     guard pdf.superview === self, !bounds.isEmpty else { return }
     defer { pdf.restoreReadingOffsetIfReady() }
-    guard pdf.frame != bounds else { return }
+    let modeChanged = pendingModeRefit
+    guard pdf.frame != bounds || modeChanged else { return }
+    pendingModeRefit = false
     pdf.cancelSmoothScroll(notify: false)
     let previous = pdf.preservedAnchor
     let page = previous?.page ?? pdf.currentPage
@@ -248,18 +258,27 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
     let passage = selectionBar.visiblePassage
     pdf.isRestoringPosition = destination != nil
     defer { pdf.isRestoringPosition = false }
-    // A horizontal divider drag changes just the width. Preserve a pinch
-    // through rotation (both dimensions change) and keyboard transitions.
-    let resize = !pdf.bounds.isEmpty && abs(pdf.bounds.width - bounds.width) > 0.5
-      && (pdf.autoScales || abs(pdf.bounds.height - bounds.height) < 0.5)
+    // A horizontal divider drag changes just the width; switching between
+    // Split View and Document View also moves topBars between the VStack and
+    // an overlay, changing height alongside width. Preserve a pinch through
+    // same-mode rotation (both dimensions change) and keyboard transitions.
+    let resize = modeChanged || (
+      !pdf.bounds.isEmpty && abs(pdf.bounds.width - bounds.width) > 0.5
+        && (pdf.autoScales || abs(pdf.bounds.height - bounds.height) < 0.5)
+    )
     pdf.frame = bounds
     if resize, pdf.document != nil {
-      // PDFKit can keep a stale scale after the split grip moves, especially
-      // following a pinch. Only reset zoom when the pane width commits.
+      // PDFKit can keep a stale scale after the split grip moves or when
+      // toggling between Split View and Document View, especially following
+      // a pinch. Re-enable autoScales after applying fit because setting
+      // scaleFactor turns autoScales off in PDFKit.
       pdf.autoScales = true
       pdf.layoutDocumentView()
       let fit = pdf.scaleFactorForSizeToFit
-      if fit.isFinite, fit > 0, abs(pdf.scaleFactor - fit) > 0.001 { pdf.scaleFactor = fit }
+      if fit.isFinite, fit > 0, abs(pdf.scaleFactor - fit) > 0.001 {
+        pdf.scaleFactor = fit
+        pdf.autoScales = true
+      }
     }
     guard let destination, destination.page?.document === pdf.document else { return }
     pdf.layoutIfNeeded()
@@ -391,6 +410,7 @@ private struct ReaderPDFPaperSurface: UIViewRepresentable {
     uiView.attachScrollObserverIfNeeded()
     uiView.selectionBar.grip = grip
     uiView.selectionBar.noteMenu = noteMenu
+    uiView.documentOnly = documentOnly
     uiView.selectionBar.documentOnly = documentOnly
     uiView.selectionBar.configure(hasSelectedCard: hasSelectedCard, covers: covers, perform: selectionAction,
                                  passage: passage, saved: savedHighlight, savedAction: savedAction)
