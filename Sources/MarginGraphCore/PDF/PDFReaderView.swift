@@ -134,16 +134,18 @@ final class SelectionCursorOverlayView: NSView {
     init(pdfView: InteractivePDFView) {
         self.pdfView = pdfView
         super.init(frame: pdfView.bounds)
+        self.clipsToBounds = true
         self.wantsLayer = true
-        self.layer?.masksToBounds = false
+        self.layer?.masksToBounds = true
         self.layer?.addSublayer(liveHighlightLayer)
         self.layer?.addSublayer(handlesLayer)
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
+        self.clipsToBounds = true
         self.wantsLayer = true
-        self.layer?.masksToBounds = false
+        self.layer?.masksToBounds = true
         self.layer?.addSublayer(liveHighlightLayer)
         self.layer?.addSublayer(handlesLayer)
     }

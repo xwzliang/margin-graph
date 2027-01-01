@@ -150,6 +150,13 @@ final class PDFToolbarTests: XCTestCase {
         XCTAssertEqual(suggestions, ["beta", "gamma", "newTag", "shared", "oldTag"])
     }
 
+    func testSelectionCursorOverlayClipsHandlesToPDFViewport() {
+        let pdfView = InteractivePDFView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        let overlay = SelectionCursorOverlayView(pdfView: pdfView)
+        XCTAssertTrue(overlay.clipsToBounds)
+        XCTAssertEqual(overlay.layer?.masksToBounds, true)
+    }
+
     func testEmphasisToggleAndWholeMultiLineRemoval() throws {
         let (doc, page, rects) = try makePDF()
         XCTAssertGreaterThanOrEqual(rects.count, 3, "Fixture should span multiple lines")
