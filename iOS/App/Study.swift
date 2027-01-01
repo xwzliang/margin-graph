@@ -2570,8 +2570,14 @@ struct MapPaperOrigin: UIViewRepresentable {
             projection.extra.isEmpty, !projection.freeform, !scroll.isDragging, !scroll.isDecelerating,
             mapScale > 0, let screen = window?.screen else { return [] }
       let size = scroll.bounds.size
+      let topClearance: CGFloat = MapCornerLayout.toolbarTop + 10
+      let bottomMargin: CGFloat = 24
+      let isTall = frame.height * mapScale > max(1, size.height - topClearance - bottomMargin)
+      let viewportY = isTall
+        ? frame.minY - topClearance / mapScale
+        : frame.midY - size.height / (2 * mapScale)
       let viewport = CGRect(x: frame.midX - size.width / (2 * mapScale),
-                            y: frame.midY - size.height / (2 * mapScale),
+                            y: viewportY,
                             width: size.width / mapScale, height: size.height / mapScale)
       let needed = buffer.missing(in: viewport, frames: frames)
       guard !needed.isEmpty, needed.count <= 48 else { return [] }
@@ -2906,9 +2912,16 @@ struct MapPaperPlacement: Equatable {
           !scroll.isDragging, !scroll.isZooming else { return false }
     prediction?.cancel()
     defer { paper.discardDrawings() }
-    let point = CGPoint(x: frame.midX * paper.mapScale, y: frame.midY * paper.mapScale)
-    let center = paper.convert(point, to: scroll)
     let size = scroll.bounds.size
+    let topClearance: CGFloat = MapCornerLayout.toolbarTop + 10
+    let bottomMargin: CGFloat = 24
+    let isTall = frame.height * paper.mapScale > max(1, size.height - topClearance - bottomMargin)
+    // Keep a tall card's title visible below the top chrome instead of centering midY.
+    let targetY = isTall
+      ? frame.minY * paper.mapScale + size.height / 2 - topClearance
+      : frame.midY * paper.mapScale
+    let point = CGPoint(x: frame.midX * paper.mapScale, y: targetY)
+    let center = paper.convert(point, to: scroll)
     let offset = CGPoint(x: center.x - size.width / 2, y: center.y - size.height / 2)
     origin = CGPoint(x: size.width / 2 - point.x, y: size.height / 2 - point.y)
     let geometry = MapScrollGeometry(content: paper.bounds.size, viewport: size, scale: paper.mapScale)
@@ -4129,7 +4142,9 @@ private struct ZoomCanvas<Content: View>: View {
       return
     }
     let alignMatch = id == search.current && id == toolbarID && !search.previewOnly
-    if alignMatch, projectedRowID == nil, let measured = surfaceHeight[.docked(id)] { rect.size.height = measured }
+    if projectedRowID == nil, let measured = surfaceHeight[.docked(id)] ?? surfaceHeight[.plain(id)] {
+      rect.size.height = max(rect.size.height, measured)
+    }
     let cardHeight = rect.height * geometry.scale
     let topClearance: CGFloat = (position.hidesCardControls(in: search) || search.hidesLayer)
       ? 12
