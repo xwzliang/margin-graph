@@ -205,10 +205,12 @@ private struct PaneHandle: View {
         if let y {
           // Measure the settled hit area. Only the inner preview moves
           // while dragging, so neither pane observes the live translation.
+          let cutoutPadding: CGFloat = 18
           let localCutouts: [NotebookDivider.FloatingToolbarCutout] = gripFrame.isNull ? [] : toolbarCutouts.values.map {
             NotebookDivider.FloatingToolbarCutout(
-              rect: $0.rect.offsetBy(dx: -gripFrame.minX, dy: -gripFrame.minY),
-              cornerRadius: $0.cornerRadius
+              rect: $0.rect.offsetBy(dx: -gripFrame.minX, dy: -gripFrame.minY)
+                .insetBy(dx: -cutoutPadding, dy: -cutoutPadding),
+              cornerRadius: $0.cornerRadius + 14
             )
           }
           let gripMask = NotebookDivider.FloatingToolbarCutoutShape(cutouts: localCutouts)
@@ -228,7 +230,7 @@ private struct PaneHandle: View {
             let frame = note.userInfo?["frame"] as? CGRect else { return }
       let radius = (note.userInfo?["radius"] as? CGFloat) ?? 10
       let overlaps = !gripFrame.isNull && !frame.isNull && !frame.isEmpty
-        && gripFrame.insetBy(dx: -8, dy: -8).intersects(frame)
+        && gripFrame.insetBy(dx: -24, dy: -24).intersects(frame)
       if overlaps {
         let next = NotebookDivider.FloatingToolbarCutout(rect: frame, cornerRadius: radius)
         if toolbarCutouts[source] != next {
