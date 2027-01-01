@@ -5895,3 +5895,8 @@ Build the two macOS products separately via `bash scripts/build-mac-bundle.sh re
 - **Fast Linked BibTeX Lookup (`BibTeXLibrary.findEntry`, `DocumentBibliographySheet`)**:
   - **Trap**: Even when `reference_study_links` already pointed to an exact `(bibliography_path, citation_key)`, `DocumentBibliographyEntry.lookup` called `BibTeXLibrary.load(url)` (which reread the whole file from disk, hashed full UTF-8 `Data`, and parsed every entry), and iOS resolved every unrelated bookmark tab beforehand.
   - **Rule**: Maintain a lock-protected `(path, size, mtime)` `fileCache` plus `entriesByKey` dictionary in `BibTeXLibrary` (invalidated on `save`/`delete`), add `BibTeXLibrary.findEntry(key:in:)` for single-entry raw-byte lookup when no `@string` macros exist, and take the `readEntry` fast path in `DocumentBibliographyEntry.lookup` and iOS `Bibliographies.bibliography` whenever saved links are present.
+
+## Retain the exact iOS installation for renewal
+
+- **Trap** Rebuilding MarginGraph can reuse the same marketing version and build number. Removing device DerivedData loses the exact signed app. Another build with the same numbers can contain different code.
+- **Rule** Follow the deployment procedure in `AGENTS.md` for each hardware UDID. When WatchBridge is enrolled, its install helper snapshots the signed app before deployment, checks the new container and keeps the matching archive. Do not substitute an unrelated rebuild or automatically retry an unconfirmed transfer.

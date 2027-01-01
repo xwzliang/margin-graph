@@ -132,5 +132,14 @@ After completing and committing each implementation (unless the user asks not to
    ```bash
    xcodebuild -project iOS/MarginGraph.xcodeproj -scheme MarginGraph -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath .build/iOSDeviceDerivedData -allowProvisioningUpdates DEVELOPMENT_TEAM=D897V6R3XQ build
    ```
-5. Install `.build/iOSDeviceDerivedData/Build/Products/Debug-iphoneos/MarginGraph.app` onto every online (`available`) paired device with `xcrun devicectl device install app --device <identifier> <app-path>`. Note any offline/unavailable devices in your final report.
+5. Install the signed build on each online paired iPhone and iPad by hardware UDID. Use the WatchBridge deployment helper when installed. It runs `devicectl device install app`, retains the exact app for enrolled devices and automatically transfers renewal to the verified installation. Unenrolled devices still use a normal install. Report offline devices and any failures. Keep the build for diagnosis if installation or verification fails.
+   ```bash
+   app=.build/iOSDeviceDerivedData/Build/Products/Debug-iphoneos/MarginGraph.app
+   helper="$HOME/Library/Application Support/io.github.xwzliang.watchbridge-local/xcode-renewal/agent/renew.py"
+   if [[ -f "${helper%/*}/updates.py" ]]; then
+     /usr/bin/python3 -B -E -s "$helper" install-native --device "$UDID" --app "$app"
+   else
+     xcrun devicectl device install app --device "$UDID" "$app"
+   fi
+   ```
 6. Remove `.build/iOSDeviceDerivedData` after installation completes to preserve Mac disk space.
