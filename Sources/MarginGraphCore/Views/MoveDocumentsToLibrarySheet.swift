@@ -4,7 +4,7 @@ struct MoveDocumentsToLibrarySheet<Destination: Identifiable>: View where Destin
     let documents: [Document]
     let libraries: [Destination]
     let label: (Destination) -> Label<Text, Image>
-    let onMove: (Destination) async throws -> [DocumentLibraryMove.RetainedPDF]
+    let onMove: @MainActor (Destination) async throws -> [DocumentLibraryMove.RetainedPDF]
 
     @Environment(\.dismiss) private var dismiss
     @State private var destinationID: UUID?

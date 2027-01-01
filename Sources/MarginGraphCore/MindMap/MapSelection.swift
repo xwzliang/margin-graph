@@ -71,7 +71,7 @@ struct MapSelectionBounds: PreferenceKey {
 struct MapSelectionOverlay: View {
     let cards: [NoteCard]
     let bounds: [UUID: Anchor<CGRect>]
-    var copyText: (String) -> Void = MapCardCopyActions.copy
+    var copyText: @MainActor (String) -> Void = MapCardCopyActions.copy
     var batch: MapBatchActions? = nil
     var seed: Set<UUID> = []
     let done: () -> Void

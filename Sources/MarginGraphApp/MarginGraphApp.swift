@@ -6,6 +6,8 @@ import SQLite3
 import CryptoKit
 import MarginGraphCore
 
+typealias Document = MarginGraphCore.Document
+
 public enum WorkspaceViewMode: String, CaseIterable, Identifiable {
     case readerOnly = "1-View"
     case splitView = "2-View"

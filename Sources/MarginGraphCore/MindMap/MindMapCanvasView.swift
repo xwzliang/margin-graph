@@ -1357,17 +1357,14 @@ public struct MindMapCanvasView: View {
 
     private func attachDebugPanController() {
         guard let controller = debugPanController else { return }
-        let viewportState = _viewport
         let presentationRef = presentation
-        let coastState = _coastTarget
-        let previousPanState = _previousPanOffset
         controller.applyPan = { pan in
-            coastState.wrappedValue = nil
-            previousPanState.wrappedValue = nil
-            viewportState.wrappedValue.panOffset = pan
+            self.coastTarget = nil
+            self.previousPanOffset = nil
+            self.viewport.panOffset = pan
         }
         controller.readViewport = {
-            presentationRef.camera ?? viewportState.wrappedValue
+            presentationRef.camera ?? self.viewport
         }
     }
     #endif

@@ -123,7 +123,12 @@ public enum PDFPageNumberExport {
 private final class PDFObjectWriter {
     var overrides: [CGPDFDictionaryRef: [String: String]] = [:]
     private var objects: [Data] = []
-    private var references: [OpaquePointer: Int] = [:]
+    private enum ObjectKey: Hashable {
+        case dictionary(CGPDFDictionaryRef)
+        case array(CGPDFArrayRef)
+        case stream(CGPDFStreamRef)
+    }
+    private var references: [ObjectKey: Int] = [:]
     private enum Pending {
         case dictionary(CGPDFDictionaryRef)
         case array(CGPDFArrayRef)
@@ -134,10 +139,10 @@ private final class PDFObjectWriter {
     // PDF graphs contain long /Next chains and cycles through /Parent and page
     // references. Reserve references now; serialize one object at a time in finish.
     // Recursively walking those links exhausts a background worker's small stack.
-    private func enqueue(_ pointer: OpaquePointer, _ value: Pending) -> String {
-        if let id = references[pointer] { return reference(id) }
+    private func enqueue(_ key: ObjectKey, _ value: Pending) -> String {
+        if let id = references[key] { return reference(id) }
         let id = reserve()
-        references[pointer] = id
+        references[key] = id
         pending.append((id, value))
         return reference(id)
     }
@@ -185,7 +190,7 @@ private final class PDFObjectWriter {
         return "<< " + fields.keys.sorted().map { Self.name($0) + " " + fields[$0]! }.joined(separator: "\n") + " >>"
     }
     private func dictionaryReference(_ dictionary: CGPDFDictionaryRef) throws -> String {
-        enqueue(dictionary, .dictionary(dictionary))
+        enqueue(.dictionary(dictionary), .dictionary(dictionary))
     }
     func stream(data: Data, dictionary: CGPDFDictionaryRef? = nil, changes: [String: String] = [:], format: CGPDFDataFormat = .raw) throws -> String {
         add(try streamBody(data: data, dictionary: dictionary, changes: changes, format: format))
@@ -238,14 +243,14 @@ private final class PDFObjectWriter {
         case .array:
             var value: CGPDFArrayRef?; CGPDFObjectGetValue(object, .array, &value)
             guard let value else { return "[]" }
-            return enqueue(value, .array(value))
+            return enqueue(.array(value), .array(value))
         case .dictionary:
             var value: CGPDFDictionaryRef?; CGPDFObjectGetValue(object, .dictionary, &value)
             return try value.map { try dictionaryReference($0) } ?? "<<>>"
         case .stream:
             var value: CGPDFStreamRef?; CGPDFObjectGetValue(object, .stream, &value)
             guard let value else { throw PDFPageNumberExportError.unsupported("invalid stream reference") }
-            return enqueue(value, .stream(value))
+            return enqueue(.stream(value), .stream(value))
         @unknown default: throw PDFPageNumberExportError.unsupported("unknown PDF object")
         }
     }

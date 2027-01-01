@@ -3,6 +3,8 @@ import SwiftUI
 import AppKit
 @testable import MarginGraphCore
 
+typealias Document = MarginGraphCore.Document
+
 final class StudySetTests: XCTestCase {
     func testAttachDetachAndDocumentsForTopic() throws {
         let database = try Database(inMemory: true)

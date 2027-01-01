@@ -276,6 +276,7 @@ public struct AddToDeckSheet: View {
                         VStack(spacing: 2) {
                             ForEach(existingDecks) { deck in
                                 let isSelected = (deckChoiceMode == 0 && selectedDeckID == deck.id)
+                                let countLabel = deck.totalCount == 1 ? "1 card" : "\(deck.totalCount) cards"
                                 Button {
                                     deckChoiceMode = 0
                                     selectedDeckID = deck.id
@@ -298,7 +299,7 @@ public struct AddToDeckSheet: View {
 
                                         Spacer()
 
-                                        Text("\(deck.totalCount) card\(deck.totalCount == 1 ? "" : "s")")
+                                        Text(countLabel)
                                             .font(.system(size: 11))
                                             .foregroundStyle(.secondary)
                                             .padding(.horizontal, 6)
@@ -312,7 +313,7 @@ public struct AddToDeckSheet: View {
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel(deck.title + ", " + String(deck.totalCount) + (deck.totalCount == 1 ? " card" : " cards"))
+                                .accessibilityLabel("\(deck.title), \(countLabel)")
                                 .accessibilityAddTraits(isSelected ? .isSelected : [])
                             }
                         }
