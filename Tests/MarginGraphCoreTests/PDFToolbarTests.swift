@@ -157,6 +157,74 @@ final class PDFToolbarTests: XCTestCase {
         XCTAssertEqual(overlay.layer?.masksToBounds, true)
     }
 
+    func testFloatingToolbarHidesWhenSelectionScrollsOutOfView() throws {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let consumer = try XCTUnwrap(CGDataConsumer(data: data as CFMutableData))
+        let ctx = try XCTUnwrap(CGContext(consumer: consumer, mediaBox: &box, nil))
+        for idx in 0..<5 {
+            ctx.beginPDFPage(nil)
+            let nsGC = NSGraphicsContext(cgContext: ctx, flipped: false)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = nsGC
+            NSAttributedString(string: "Page \(idx + 1) highlighted sample text for scrolling test.")
+                .draw(in: CGRect(x: 50, y: 650, width: 400, height: 80))
+            NSGraphicsContext.restoreGraphicsState()
+            ctx.endPDFPage()
+        }
+        ctx.closePDF()
+
+        let doc = try XCTUnwrap(PDFDocument(data: data as Data))
+        let page0 = try XCTUnwrap(doc.page(at: 0))
+        let sel = try XCTUnwrap(page0.selection(for: page0.bounds(for: .cropBox)))
+        let rects = PDFHighlightResolver.lineRects(from: sel, document: doc)
+        XCTAssertFalse(rects.isEmpty)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 500),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let pdfView = InteractivePDFView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
+        window.contentView = pdfView
+        pdfView.document = doc
+        pdfView.autoScales = false
+        pdfView.scaleFactor = 1.0
+        pdfView.activeToolbarOwner = .pdf
+
+        let card = NoteCard(
+            id: UUID(),
+            topicId: UUID(),
+            title: "Scroll Test",
+            highlightText: "Page 1 highlighted sample text for scrolling test.",
+            notesText: "",
+            colorIndex: 0,
+            highlightRects: rects
+        )
+        pdfView.cards = [card]
+        pdfView.selectedCardID = card.id
+
+        pdfView.go(to: page0)
+        pdfView.layoutSubtreeIfNeeded()
+        pdfView.updateToolbarPosition()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+
+        let toolbar = try XCTUnwrap(pdfView.subviews.first(where: { String(describing: type(of: $0)).contains("ToolbarHostingView") }))
+        XCTAssertFalse(toolbar.isHidden, "Toolbar should be visible while selection is in view")
+
+        let page4 = try XCTUnwrap(doc.page(at: 4))
+        pdfView.go(to: page4)
+        pdfView.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertTrue(toolbar.isHidden, "Toolbar should hide when selection scrolls offscreen")
+
+        pdfView.go(to: page0)
+        pdfView.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertFalse(toolbar.isHidden, "Toolbar should reappear when scrolling back to the selection")
+    }
+
     func testEmphasisToggleAndWholeMultiLineRemoval() throws {
         let (doc, page, rects) = try makePDF()
         XCTAssertGreaterThanOrEqual(rects.count, 3, "Fixture should span multiple lines")

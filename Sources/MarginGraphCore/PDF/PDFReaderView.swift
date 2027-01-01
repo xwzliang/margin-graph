@@ -2165,7 +2165,7 @@ public final class InteractivePDFView: PDFView {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.updatePageSeparators()
-                if self.toolbarHostingView?.isHidden == false {
+                if self.toolbarHostingView?.isHidden == false || self.activeToolbarOwner == .pdf || self.pendingSelection != nil {
                     self.updateToolbarPosition()
                 }
                 self.selectionCursorOverlay?.needsDisplay = true
@@ -2247,8 +2247,16 @@ public final class InteractivePDFView: PDFView {
         if let emp = selectedEmphasisPhrase,
            let doc = document,
            let page = doc.page(at: emp.hitLine.page) {
+            guard hasVisibleHighlightRects([emp.hitLine], in: doc) else {
+                hideToolbar()
+                return
+            }
             showEmphasisToolbar(phrase: emp.text, page: page, lineRect: emp.hitLine)
         } else if let pending = pendingSelection {
+            if let doc = document, !pending.rects.isEmpty, !hasVisibleHighlightRects(pending.rects, in: doc) {
+                hideToolbar()
+                return
+            }
             let isWithin = checkIfPendingWithinTarget(pending, targetCardID: targetCardID)
             let startHeight = CGFloat(pending.rects.first?.height ?? 16)
             let endHeight = CGFloat(pending.rects.last?.height ?? 16)
@@ -2271,6 +2279,10 @@ public final class InteractivePDFView: PDFView {
             if let first = rects.first, let last = rects.last,
                let firstPage = doc.page(at: first.page),
                let lastPage = doc.page(at: last.page) {
+                guard hasVisibleHighlightRects(rects, in: doc) else {
+                    hideToolbar()
+                    return
+                }
                 let startPt = endpoint(for: first, start: true)
                 let endPt = endpoint(for: last, start: false)
                 showToolbar(
@@ -2290,6 +2302,20 @@ public final class InteractivePDFView: PDFView {
         } else {
             hideToolbar()
         }
+    }
+
+    private func hasVisibleHighlightRects(_ rects: [HighlightRect], in document: PDFDocument) -> Bool {
+        let visibleBounds = bounds
+        guard !visibleBounds.isEmpty else { return false }
+        for rect in rects {
+            guard let page = document.page(at: rect.page) else { continue }
+            let pageRect = CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height)
+            let viewRect = convert(pageRect, from: page)
+            if viewRect.intersects(visibleBounds) {
+                return true
+            }
+        }
+        return false
     }
 
     private static var toolbarSizeCache: [String: CGSize] = [:]
