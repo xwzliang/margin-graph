@@ -52,6 +52,7 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
   private weak var observedScroll: UIScrollView?
   private var lastScrollSignal: TimeInterval = 0
   private var pendingModeRefit = false
+  private var lastSafeHorizontal: CGFloat = -1
   var documentOnly: Bool? {
     didSet {
       guard let oldValue, let documentOnly, oldValue != documentOnly else { return }
@@ -243,6 +244,65 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  private func isCurrentlyFitted() -> Bool {
+    if pdf.autoScales { return true }
+    if let scroll = pdf.documentView?.enclosingScroll,
+       scroll.minimumZoomScale.isFinite, scroll.minimumZoomScale > 0,
+       scroll.zoomScale <= scroll.minimumZoomScale * 1.05 {
+      return true
+    }
+    let fit = pdf.scaleFactorForSizeToFit
+    if fit.isFinite, fit > 0, pdf.scaleFactor <= fit * 1.05 {
+      return true
+    }
+    return false
+  }
+
+  private func applyFitScale() {
+    guard pdf.document != nil else { return }
+    // PDFKit can keep a stale scale or cached scaleFactorForSizeToFit after
+    // the split grip moves, when toggling between Split View and Document
+    // View, or after a safe-area transition during rotation. Toggling
+    // autoScales off then on forces PDFKit to drop any stale cached inset.
+    let wasAuto = pdf.autoScales
+    if wasAuto { pdf.autoScales = false }
+    pdf.autoScales = true
+    pdf.layoutDocumentView()
+    let fit = pdf.scaleFactorForSizeToFit
+    if fit.isFinite, fit > 0, abs(pdf.scaleFactor - fit) > 0.001 {
+      pdf.scaleFactor = fit
+      pdf.autoScales = true
+    }
+  }
+
+  override func safeAreaInsetsDidChange() {
+    super.safeAreaInsetsDidChange()
+    let horizontal = safeAreaInsets.left + safeAreaInsets.right
+    guard pdf.superview === self, !bounds.isEmpty, pdf.document != nil,
+          abs(horizontal - lastSafeHorizontal) > 0.5 else { return }
+    lastSafeHorizontal = horizontal
+    guard isCurrentlyFitted() else { return }
+    // Wait until UIKit finishes propagating the new bounds and safeAreaInsets
+    // onto `pdf` before refitting; otherwise PDFKit computes scaleFactor using
+    // the previous orientation's insets.
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.pdf.superview === self, !self.bounds.isEmpty,
+            self.pdf.document != nil, self.isCurrentlyFitted() else { return }
+      self.pdf.cancelSmoothScroll(notify: false)
+      let previous = self.pdf.preservedAnchor
+      let page = previous?.page ?? self.pdf.currentPage
+      let destination = previous?.destination ?? self.readingPosition()
+      self.pdf.isRestoringPosition = destination != nil
+      defer { self.pdf.isRestoringPosition = false }
+      self.applyFitScale()
+      if let destination, destination.page?.document === self.pdf.document {
+        self.pdf.layoutIfNeeded()
+        self.pdf.go(to: destination)
+        self.pdf.rememberAnchor(destination, page: page)
+      }
+    }
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
     attachScrollObserverIfNeeded()
@@ -260,25 +320,19 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
     defer { pdf.isRestoringPosition = false }
     // A horizontal divider drag changes just the width; switching between
     // Split View and Document View also moves topBars between the VStack and
-    // an overlay, changing height alongside width. Preserve a pinch through
-    // same-mode rotation (both dimensions change) and keyboard transitions.
+    // an overlay, changing height alongside width. Also treat a PDF that has
+    // returned to fit scale (even if PDFKit left autoScales = false after
+    // zooming) as fitted so rotation adapts cleanly. Preserve an active
+    // zoomed-in pinch through same-mode rotation and keyboard transitions.
+    let wasFitted = isCurrentlyFitted()
     let resize = modeChanged || (
       !pdf.bounds.isEmpty && abs(pdf.bounds.width - bounds.width) > 0.5
-        && (pdf.autoScales || abs(pdf.bounds.height - bounds.height) < 0.5)
+        && (wasFitted || abs(pdf.bounds.height - bounds.height) < 0.5)
     )
+    lastSafeHorizontal = safeAreaInsets.left + safeAreaInsets.right
     pdf.frame = bounds
     if resize, pdf.document != nil {
-      // PDFKit can keep a stale scale after the split grip moves or when
-      // toggling between Split View and Document View, especially following
-      // a pinch. Re-enable autoScales after applying fit because setting
-      // scaleFactor turns autoScales off in PDFKit.
-      pdf.autoScales = true
-      pdf.layoutDocumentView()
-      let fit = pdf.scaleFactorForSizeToFit
-      if fit.isFinite, fit > 0, abs(pdf.scaleFactor - fit) > 0.001 {
-        pdf.scaleFactor = fit
-        pdf.autoScales = true
-      }
+      applyFitScale()
     }
     guard let destination, destination.page?.document === pdf.document else { return }
     pdf.layoutIfNeeded()

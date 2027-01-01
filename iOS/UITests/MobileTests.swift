@@ -15848,4 +15848,92 @@ extension MobileTests {
     XCTAssertEqual(XCTWaiter.wait(for: [refitInSplit], timeout: 5), .completed,
                    "PDF heading failed to refit after pinch + Document->Split switch (expected ~\(resizedWidth), got \(heading.frame.width))")
   }
+
+  func testPhoneDocumentOnlyRotationAdaptsScale() {
+    continueAfterFailure = false
+    guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+
+    let reading = app.otherElements["document.reading"].firstMatch
+    let heading = app.otherElements["Field notes"].firstMatch
+    XCTAssertTrue(heading.waitForExistence(timeout: 8), app.debugDescription)
+    // Ensure Document Only mode even in landscape.
+    app.typeKey("1", modifierFlags: .command)
+    XCTAssertTrue(reading.waitForExistence(timeout: 5))
+
+    let portraitWidth = heading.frame.width
+    let portraitScreen = app.frame.width
+
+    // Rotate Portrait -> Landscape
+    device.orientation = .landscapeLeft
+    let rotatedToLandscape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      app.frame.width > portraitScreen * 1.4
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [rotatedToLandscape], timeout: 6), .completed)
+    let landscapeAdapted = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      heading.exists && heading.frame.width > portraitWidth * 1.3
+    }, object: nil)
+    XCTAssertEqual(
+      XCTWaiter.wait(for: [landscapeAdapted], timeout: 5),
+      .completed,
+      "PDF failed to adapt on Portrait->Landscape (portrait heading=\(portraitWidth), landscape heading=\(heading.frame.width), app=\(app.frame))"
+    )
+    let landscapeWidth = heading.frame.width
+
+    // Rotate Landscape -> Portrait
+    device.orientation = .portrait
+    let rotatedToPortrait = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      app.frame.width < portraitScreen * 1.1
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [rotatedToPortrait], timeout: 6), .completed)
+    let portraitAdapted = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      heading.exists && abs(heading.frame.width - portraitWidth) <= 8
+    }, object: nil)
+    XCTAssertEqual(
+      XCTWaiter.wait(for: [portraitAdapted], timeout: 5),
+      .completed,
+      "PDF failed to adapt on Landscape->Portrait (expected ~\(portraitWidth), landscape=\(landscapeWidth), now=\(heading.frame.width), app=\(app.frame))"
+    )
+
+    // Zoom in and return to normal scale via double-tap (leaves autoScales = false),
+    // then rotate again and verify scale still adapts cleanly.
+    reading.doubleTap()
+    let zoomedIn = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      heading.exists && heading.frame.width > portraitWidth * 1.2
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [zoomedIn], timeout: 5), .completed)
+    reading.doubleTap()
+    let returnedToFit = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      heading.exists && abs(heading.frame.width - portraitWidth) <= 8
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [returnedToFit], timeout: 5), .completed,
+                   "Expected double-tap zoom out to return to fit width (~\(portraitWidth), got \(heading.frame.width))")
+
+    device.orientation = .landscapeLeft
+    let landscapeAfterZoom = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      heading.exists && heading.frame.width > portraitWidth * 1.3
+    }, object: nil)
+    XCTAssertEqual(
+      XCTWaiter.wait(for: [landscapeAfterZoom], timeout: 5),
+      .completed,
+      "PDF failed to adapt after zoom round-trip on Portrait->Landscape (portrait=\(portraitWidth), now=\(heading.frame.width))"
+    )
+    device.orientation = .portrait
+    let portraitAfterZoom = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      heading.exists && abs(heading.frame.width - portraitWidth) <= 8
+    }, object: nil)
+    XCTAssertEqual(
+      XCTWaiter.wait(for: [portraitAfterZoom], timeout: 5),
+      .completed,
+      "PDF failed to adapt after zoom round-trip on Landscape->Portrait (expected ~\(portraitWidth), now=\(heading.frame.width))"
+    )
+  }
 }
