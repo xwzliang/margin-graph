@@ -1136,6 +1136,7 @@ struct Editor: View {
         Section {
           Group {
             CardEditorPalette(selection: $card.colorIndex, extended: true)
+              .padding(.top, 2)
             CardEditorSection("Title") {
               if original.map(MindMapLayers.isAnchor) == true {
                 Label(card.title, systemImage: "square.3.layers.3d")
@@ -1155,18 +1156,18 @@ struct Editor: View {
                     .accessibilityLabel("Title").accessibilityIdentifier("Title")
                     .font(.system(size: 13)).lineSpacing(2)
                 }
-                .frame(minHeight: 84, maxHeight: 190, alignment: .topLeading)
-                .modifier(CardWritingBox(minHeight: 84))
+                .frame(minHeight: 64, maxHeight: 130, alignment: .topLeading)
+                .modifier(CardWritingBox(minHeight: 64))
                 TitleValidationHint(result: titleValidation)
               }
             }
             if let key = card.highlightPicHash, !key.isEmpty {
               imageExcerpt(key)
-                .listRowInsets(EdgeInsets())
+                .listRowInsets(EdgeInsets(top: 9, leading: 20, bottom: 9, trailing: 20))
             }
             if original.map(MindMapLayers.isAnchor) != true {
               if card.usesPassageEditor {
-                passagePreview.listRowInsets(EdgeInsets())
+                passagePreview.listRowInsets(EdgeInsets(top: 9, leading: 20, bottom: 9, trailing: 20))
               } else if showsExcerpt {
                 excerptInput
               }
@@ -1209,13 +1210,14 @@ struct Editor: View {
               }
               TechnicalCommentPreview(source: card.notesText)
             }
-            .listRowInsets(EdgeInsets())
+            .listRowInsets(EdgeInsets(top: 9, leading: 20, bottom: 9, trailing: 20))
             CardEditorTags(tags: $card.tags, input: $tagInput, acceptsCommaSeparated: true)
               .background { CardWritingViewport() }
-              .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+              .listRowInsets(EdgeInsets(top: 9, leading: 20, bottom: 9, trailing: 20))
             if original != nil {
-              VStack(alignment: .leading, spacing: 4) {
+              VStack(alignment: .leading, spacing: 6) {
                 Divider()
+                  .padding(.top, 10)
                 Button(role: .destructive) { deleting = true } label: {
                   Label("Delete Note Card", systemImage: "trash")
                     .frame(minHeight: 44).contentShape(Rectangle())
@@ -1223,21 +1225,22 @@ struct Editor: View {
                 .buttonStyle(.plain).foregroundStyle(.red)
                 .accessibilityIdentifier("Delete card")
               }
-              .listRowInsets(EdgeInsets())
+              .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 9, trailing: 20))
             }
           }
           .listRowBackground(Color.clear)
           .listRowSeparator(.hidden)
-          .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+          .listRowInsets(EdgeInsets(top: 9, leading: 20, bottom: 9, trailing: 20))
         }
         if let original {
           CardZettelSection(card: original) {
             card != original || !tagInput.isEmpty || relations.hasChanges || deck != nil || inlineDraft?.changed == true
           }
           .listRowBackground(Color.clear)
-          .listRowInsets(EdgeInsets())
+          .listRowSeparator(.hidden)
+          .listRowInsets(EdgeInsets(top: 9, leading: 20, bottom: 9, trailing: 20))
         }
-        Section("Organize") {
+        Section {
           if original == nil, let layer, let anchor = cards.first(where: { $0.id == layer }) {
             Toggle("Include in " + anchor.title, isOn: $addToLayer)
           }
@@ -1274,7 +1277,12 @@ struct Editor: View {
             Text("No change").tag(UUID?.none)
             ForEach(store.decks) { Text($0.title).tag(Optional($0.id)) }
           }
+        } header: {
+          Text("Organize").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            .textCase(nil)
         }
+        .listRowBackground(Color(uiColor: scheme == .dark ? .secondarySystemBackground : .white))
+        .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
         if let time = card.videoStartTime, original != nil {
           let label = card.videoEndTime != nil && card.mapVideoBadge != nil
             ? "Save and play " + (card.mapVideoBadge ?? "") : "Save and open at " + time.formatted() + " seconds"
@@ -1282,6 +1290,8 @@ struct Editor: View {
             commit()
             if error == nil { read(card, nil) }
           }
+          .listRowBackground(Color(uiColor: scheme == .dark ? .secondarySystemBackground : .white))
+          .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
         }
         if let page = card.startPage, card.videoStartTime == nil, original != nil,
           !card.usesPassageEditor || card.effectiveSegments.allSatisfy({ $0.rects.isEmpty })
@@ -1290,12 +1300,19 @@ struct Editor: View {
             commit()
             if error == nil { read(card, nil) }
           }
+          .listRowBackground(Color(uiColor: scheme == .dark ? .secondarySystemBackground : .white))
+          .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
         }
-        if original != nil { CopyDeepLink(url: card.deepLinkURL) }
+        if original != nil {
+          CopyDeepLink(url: card.deepLinkURL)
+            .listRowBackground(Color(uiColor: scheme == .dark ? .secondarySystemBackground : .white))
+            .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+        }
       }
+      .listStyle(.plain)
       .scrollContentBackground(.hidden)
-      .background(scheme == .dark ? Color(uiColor: .systemBackground) : MarginNoteTheme.shelfBackground)
-      .contentMargins(.top, 8, for: .scrollContent)
+      .background(MarginNoteTheme.shelfBackground)
+      .contentMargins(.top, 11, for: .scrollContent)
       .scrollDismissesKeyboard(.immediately)
       .accessibilityIdentifier("cardEditor.form")
       .navigationDestination(isPresented: $showingPassages) {
@@ -1304,7 +1321,7 @@ struct Editor: View {
           if error == nil { read(card, line) }
         }
       }
-      .toolbarBackground(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : Color(white: 0.96), for: .navigationBar)
+      .toolbarBackground(MarginNoteTheme.control, for: .navigationBar)
       .toolbarBackground(.visible, for: .navigationBar)
       .navigationTitle(original == nil ? "New card" : "Edit Card").navigationBarTitleDisplayMode(
         .inline
@@ -1362,14 +1379,18 @@ struct Editor: View {
           }
         }
         ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel", action: cancelEditor).buttonStyle(.bordered).controlSize(.small)
-            .keyboardShortcut(editorHandlesKeys ? .cancelAction : nil)
+          Button(action: cancelEditor) {
+            Text("Cancel").fixedSize(horizontal: true, vertical: false)
+          }
+          .keyboardShortcut(editorHandlesKeys ? .cancelAction : nil)
         }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Save", action: saveEditor)
-            .buttonStyle(.borderedProminent).tint(.blue).controlSize(.small)
-            .keyboardShortcut(editorHandlesKeys ? .defaultAction : nil)
-            .disabled(formatter == nil && !canSave)
+          Button(action: saveEditor) {
+            Text("Save").fixedSize(horizontal: true, vertical: false)
+          }
+          .buttonStyle(.borderedProminent).tint(.blue).controlSize(.small)
+          .keyboardShortcut(editorHandlesKeys ? .defaultAction : nil)
+          .disabled(formatter == nil && !canSave)
         }
       }
       .sheet(item: $formatter) { draft in
