@@ -5916,3 +5916,6 @@ Build the two macOS products separately via `bash scripts/build-mac-bundle.sh re
 - **Split View Divider Pill vs Floating Toolbar (`Workspace.swift`)**:
   - **Trap**: The split divider grip's `100×44pt` hit area reaches `50pt` into each pane, so when the PDF floating toolbar's `Edit Note` button sits near the `< ••• >` pill, unpadded cutout masks let slightly off-target taps trigger collapse/resize.
   - **Rule**: Expand `FloatingToolbarCutout` masks by `18pt` (`cornerRadius + 14`) and widen the overlap check to `insetBy(dx: -24, dy: -24)`.
+- **Tall MindMap Card Reveal Anchoring (`TreeLayout.swift`, `Study.swift`)**:
+  - **Trap**: Unconditionally centering `frame.midY` when revealing a card whose scaled height exceeds the viewport pushes its title bar off the top of the screen under the `"Main MindMap"` pill.
+  - **Rule**: In both macOS `CanvasViewport.center(on:topMargin:bottomMargin:)` and iOS `Study.swift`'s `center(_:_:_:)`, align tall cards by their top edge (`frame.minY`) below top chrome (`56pt` on macOS, `MapCornerLayout.toolbarTop + 10` on iOS) while keeping normal-height cards centered.

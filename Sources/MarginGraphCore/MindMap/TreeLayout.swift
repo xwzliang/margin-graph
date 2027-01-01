@@ -600,10 +600,19 @@ public struct CanvasViewport: Equatable, Sendable {
         }
     }
 
-    public mutating func center(on frame: CGRect) {
+    public mutating func center(on frame: CGRect, topMargin: CGFloat = 56, bottomMargin: CGFloat = 24) {
+        let scaledHeight = frame.height * zoomScale
+        let availableHeight = viewportSize.height - topMargin - bottomMargin
+        let targetY: CGFloat
+        if scaledHeight > max(1, availableHeight) {
+            // Keep the title header visible below top chrome when the card is taller than the viewport.
+            targetY = topMargin - frame.minY * zoomScale
+        } else {
+            targetY = viewportSize.height / 2 - frame.midY * zoomScale
+        }
         panOffset = CGPoint(
             x: viewportSize.width / 2 - frame.midX * zoomScale,
-            y: viewportSize.height / 2 - frame.midY * zoomScale
+            y: targetY
         )
     }
 

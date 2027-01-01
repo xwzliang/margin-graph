@@ -1118,6 +1118,13 @@ final class MindMapTests: XCTestCase {
         let screenCenter = viewport.canvasToScreen(CGPoint(x: cardFrame.midX, y: cardFrame.midY))
         XCTAssertEqual(screenCenter.x, 400, accuracy: 0.001)
         XCTAssertEqual(screenCenter.y, 300, accuracy: 0.001)
+
+        // Tall card exceeding available viewport height must keep its title header visible at topMargin.
+        let tallFrame = CGRect(x: 1000, y: 500, width: 220, height: 900)
+        viewport.center(on: tallFrame)
+        let tallTopScreen = viewport.canvasToScreen(CGPoint(x: tallFrame.midX, y: tallFrame.minY))
+        XCTAssertEqual(tallTopScreen.x, 400, accuracy: 0.001)
+        XCTAssertEqual(tallTopScreen.y, 56, accuracy: 0.001)
     }
 
     func testTopToolbarHeightIsStandardized() {

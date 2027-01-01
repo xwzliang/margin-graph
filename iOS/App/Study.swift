@@ -4130,12 +4130,26 @@ private struct ZoomCanvas<Content: View>: View {
     }
     let alignMatch = id == search.current && id == toolbarID && !search.previewOnly
     if alignMatch, projectedRowID == nil, let measured = surfaceHeight[.docked(id)] { rect.size.height = measured }
-    let center = CGPoint(x: rect.midX, y: rect.midY)
-    let alignment = alignMatch
-      ? MapCornerLayout.searchAlignment(height: geometry.viewport.height, cardHeight: rect.height * geometry.scale)
-      : UnitPoint.center
+    let cardHeight = rect.height * geometry.scale
+    let topClearance: CGFloat = (position.hidesCardControls(in: search) || search.hidesLayer)
+      ? 12
+      : MapCornerLayout.toolbarTop + 10
+    let bottomMargin: CGFloat = 24
+    let isTall = cardHeight > max(1, geometry.viewport.height - topClearance - bottomMargin)
+    let target: CGPoint
+    let alignment: UnitPoint
+    if isTall && !alignMatch {
+      target = CGPoint(x: rect.midX, y: rect.minY)
+      let yFraction = min(0.45, max(0.02, topClearance / max(1, geometry.viewport.height)))
+      alignment = UnitPoint(x: 0.5, y: yFraction)
+    } else {
+      target = CGPoint(x: rect.midX, y: rect.midY)
+      alignment = alignMatch
+        ? MapCornerLayout.searchAlignment(height: geometry.viewport.height, cardHeight: cardHeight)
+        : UnitPoint.center
+    }
     MotionTokens.withMotion(MotionTokens.camera, reduceMotion: reduceMotion || !viewportReady) {
-      proxy.scrollTo("Map origin", anchor: geometry.anchor(center: center, at: alignment))
+      proxy.scrollTo("Map origin", anchor: geometry.anchor(center: target, at: alignment))
     }
   }
 
