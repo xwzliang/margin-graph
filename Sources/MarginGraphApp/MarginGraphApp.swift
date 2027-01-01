@@ -4491,12 +4491,13 @@ struct StudyWorkspaceView: View {
                         totalWidth: totalWidth,
                         currentPDFWidth: currentPDFWidth,
                         minPDF: minPDF,
-                        maxPDF: maxPDF
+                        maxPDF: maxPDF,
+                        hitMask: pillMask
                     )
                     .frame(width: 52, height: 28)
-                    .mask { pillMask.fill(style: FillStyle(eoFill: true)) }
-                    .contentShape(pillMask, eoFill: true)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pillGlobalFrame = $0 }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                        if !isDraggingSplitDivider { pillGlobalFrame = $0 }
+                    }
                     .offset(x: activeDividerX - 26, y: totalHeight * NotebookDivider.heightFraction - 14)
                     .zIndex(300)
                 }
@@ -4628,7 +4629,7 @@ struct StudyWorkspaceView: View {
         minPDF: CGFloat,
         maxPDF: CGFloat
     ) -> some Gesture {
-        DragGesture(minimumDistance: 2)
+        DragGesture(minimumDistance: 2, coordinateSpace: .global)
             .onChanged { gesture in
                 if dragStartPDFWidth == nil {
                     dragStartPDFWidth = currentPDFWidth
@@ -4637,18 +4638,7 @@ struct StudyWorkspaceView: View {
                 NSCursor.resizeLeftRight.set()
                 guard let start = dragStartPDFWidth else { return }
                 let candidatePDF = min(max(minPDF, start - gesture.translation.width), maxPDF)
-                let candidateX = totalWidth - candidatePDF
-                liveDividerX = candidateX
-
-                // Debounce commit: if user pauses dragging for ~100ms, commit PDFView resize
-                commitDebounceTask?.cancel()
-                commitDebounceTask = Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 100_000_000)
-                    guard !Task.isCancelled else { return }
-                    if isDraggingSplitDivider {
-                        self.pdfWidth = candidatePDF
-                    }
-                }
+                liveDividerX = totalWidth - candidatePDF
             }
             .onEnded { _ in
                 commitDebounceTask?.cancel()
@@ -4672,7 +4662,8 @@ struct StudyWorkspaceView: View {
         totalWidth: CGFloat,
         currentPDFWidth: CGFloat,
         minPDF: CGFloat,
-        maxPDF: CGFloat
+        maxPDF: CGFloat,
+        hitMask: NotebookDivider.FloatingToolbarCutoutShape
     ) -> some View {
         NotebookDivider.pill {
             Button {
@@ -4697,6 +4688,7 @@ struct StudyWorkspaceView: View {
             .buttonStyle(.plain)
             .appTooltip("Collapse Document", shortcut: "⌘4")
         }
+        .contentShape(hitMask, eoFill: true)
         .onHover { inside in
             if inside {
                 NSCursor.resizeLeftRight.set()
