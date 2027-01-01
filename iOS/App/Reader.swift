@@ -5283,11 +5283,18 @@ struct Reader: View {
         .overlay {
           if let request = quickCommentRequest {
             GeometryReader { geo in
+              let centeredAnchor = CGRect(
+                x: geo.size.width / 2 - 10,
+                y: request.anchorFrame.minY,
+                width: 20,
+                height: request.anchorFrame.height
+              )
               InWindowPopoverContainer(
-                anchorFrame: request.anchorFrame,
+                anchorFrame: centeredAnchor,
                 containerWidth: geo.size.width,
                 containerHeight: geo.size.height,
                 popoverWidth: min(320, max(240, geo.size.width - 24)),
+                backgroundColor: MarginNoteTheme.shelfBackground,
                 onDismiss: { quickCommentRequest = nil }
               ) {
                 QuickCardCommentPopover(
@@ -5324,11 +5331,18 @@ struct Reader: View {
         .overlay {
           if let request = quickTagRequest {
             GeometryReader { geo in
+              let centeredAnchor = CGRect(
+                x: geo.size.width / 2 - 10,
+                y: request.anchorFrame.minY,
+                width: 20,
+                height: request.anchorFrame.height
+              )
               InWindowPopoverContainer(
-                anchorFrame: request.anchorFrame,
+                anchorFrame: centeredAnchor,
                 containerWidth: geo.size.width,
                 containerHeight: geo.size.height,
                 popoverWidth: min(300, max(240, geo.size.width - 24)),
+                backgroundColor: MarginNoteTheme.shelfBackground,
                 onDismiss: { quickTagRequest = nil }
               ) {
                 QuickCardTagPopover(

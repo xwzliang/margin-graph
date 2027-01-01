@@ -879,6 +879,7 @@ public struct MarginNotePDFContainerView: View {
                             containerWidth: containerGeometry.size.width,
                             containerHeight: containerGeometry.size.height,
                             popoverWidth: min(320, max(240, containerGeometry.size.width - 24)),
+                            backgroundColor: MarginNoteTheme.shelfBackground,
                             onDismiss: { quickCommentRequest = nil }
                         ) {
                             QuickCardCommentPopover(
@@ -904,6 +905,7 @@ public struct MarginNotePDFContainerView: View {
                             containerWidth: containerGeometry.size.width,
                             containerHeight: containerGeometry.size.height,
                             popoverWidth: min(300, max(240, containerGeometry.size.width - 24)),
+                            backgroundColor: MarginNoteTheme.shelfBackground,
                             onDismiss: { quickTagRequest = nil }
                         ) {
                             QuickCardTagPopover(
